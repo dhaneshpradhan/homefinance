@@ -19,7 +19,7 @@ export async function requireAuthenticated(request: Request, response: Response,
     })
 
     if (!session?.user.emailVerified) return unauthorized(response)
-    request.authenticatedUser = { userId: session.user.id }
+    request.authenticatedUser = { userId: session.user.id, email: session.user.email }
     return next()
   } catch {
     return response.status(503).json({ error: 'Authentication service unavailable' })

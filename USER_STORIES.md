@@ -105,9 +105,10 @@ Tasks:
 
 Tasks:
 
-- [ ] Define and implement a controlled first-owner bootstrap so an outside person cannot claim an uninitialized household.
-- [ ] Create the owner sign-up and verified-email flow.
-- [ ] Create the household during onboarding and collect initial name, timezone, and reporting currency.
+- [x] Implement a server-enforced, single-use first-owner signup claim; public account creation stays closed without the secret.
+- [x] Add a verified-owner-only API operation that transactionally creates the household and initial owner membership.
+- [x] Build the owner sign-up, sign-in, and household setup pages; local verification links are available in the backend terminal.
+- [ ] Configure production email delivery and complete verification with the provider.
 - [ ] Build owner-only member management and invitation creation; do not impose a product-level fixed member count.
 - [ ] Generate single-use invitation tokens, store only token hashes, and apply expiration and abuse/rate limits.
 - [ ] Build the invite acceptance page with email verification and account setup.

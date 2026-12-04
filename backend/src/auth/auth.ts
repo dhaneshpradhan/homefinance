@@ -1,4 +1,6 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { betterAuth } from 'better-auth'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { twoFactor } from 'better-auth/plugins'
 import { getDatabasePool } from '../db/pool.js'
 
@@ -9,6 +11,13 @@ function requiredEnv(name: string): string {
 }
 
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173'
+
+function matchesSecret(provided: string | null, expected: string): boolean {
+  if (!provided) return false
+  const providedHash = createHash('sha256').update(provided).digest()
+  const expectedHash = createHash('sha256').update(expected).digest()
+  return timingSafeEqual(providedHash, expectedHash)
+}
 
 export const auth = betterAuth({
   appName: 'HomeFinance',
@@ -65,10 +74,20 @@ export const auth = betterAuth({
   },
   emailAndPassword: {
     enabled: true,
-    disableSignUp: true,
+    disableSignUp: false,
     requireEmailVerification: true,
     minPasswordLength: 12,
     maxPasswordLength: 128,
+  },
+  emailVerification: {
+    autoSignInAfterVerification: true,
+    sendVerificationEmail: async ({ user, url }) => {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('Production email verification delivery is not configured')
+      }
+      // Local-only developer convenience. Configure a real mail provider before production.
+      console.info(`HomeFinance local verification link for ${user.email}: ${url}`)
+    },
   },
   rateLimit: {
     enabled: true,
@@ -77,6 +96,44 @@ export const auth = betterAuth({
     database: {
       generateId: 'uuid',
     },
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== '/sign-up/email') return
+
+      const bootstrapSecret = process.env.OWNER_BOOTSTRAP_SECRET
+      const providedSecret = ctx.headers?.get('x-hf-bootstrap-token') ?? null
+      const email = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase() : ''
+      if (!bootstrapSecret || !matchesSecret(providedSecret, bootstrapSecret) || !email) {
+        throw new APIError('FORBIDDEN', { message: 'Owner setup is unavailable or invalid' })
+      }
+
+      // Atomic single-use claim: parallel requests cannot both register the first owner.
+      const [result] = await getDatabasePool().execute(
+        `UPDATE owner_bootstrap_state
+         SET claimed_at = CURRENT_TIMESTAMP(3), owner_email = ?
+         WHERE id = 1 AND claimed_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM app_users LIMIT 1)`,
+        [email],
+      )
+      if (!('affectedRows' in result) || result.affectedRows !== 1) {
+        throw new APIError('FORBIDDEN', { message: 'Owner setup is unavailable or already claimed' })
+      }
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== '/sign-up/email') return
+      const email = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase() : ''
+      if (!email) return
+      // Link the one-time claim to the created account, even when email verification
+      // is required and Better Auth does not issue a session yet.
+      await getDatabasePool().execute(
+        `UPDATE owner_bootstrap_state AS s
+         INNER JOIN app_users AS u ON LOWER(u.email) = s.owner_email
+         SET s.owner_user_id = u.id
+         WHERE s.id = 1 AND s.owner_email = ? AND s.owner_user_id IS NULL`,
+        [email],
+      )
+    }),
   },
   plugins: [
     twoFactor({

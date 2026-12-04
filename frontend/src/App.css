@@ -201,6 +201,76 @@ h1 {
 .sign-in-brand { margin-bottom: 2.5rem; }
 .sign-in-card .page-description { margin-bottom: 1.5rem; }
 
+.auth-form {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.auth-form label {
+  margin-top: 0.55rem;
+  color: #294638;
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+.auth-form input,
+.auth-form select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid #cbd8d0;
+  border-radius: 0.65rem;
+  background: white;
+  color: #24382e;
+}
+
+.auth-form input:focus,
+.auth-form select:focus {
+  border-color: #277b54;
+  outline: 3px solid rgb(39 123 84 / 16%);
+}
+
+.field-hint {
+  margin-top: -0.45rem;
+  color: #627269;
+  font-size: 0.84rem;
+}
+
+.primary-button {
+  min-height: 48px;
+  margin-top: 0.8rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 0.7rem;
+  background: #1e6d4d;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primary-button:hover:not(:disabled) { background: #175a3d; }
+.primary-button:disabled { cursor: wait; opacity: 0.7; }
+
+.form-message {
+  margin: 0.5rem 0 0;
+  padding: 0.85rem;
+  border-radius: 0.65rem;
+  background: #f0f4f1;
+  color: #334f40;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.auth-switch {
+  margin: 1.5rem 0 0;
+  color: #52635a;
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+.auth-switch a { color: #1e6d4d; font-weight: 650; }
+
 :focus-visible {
   outline: 3px solid #277b54;
   outline-offset: 3px;
