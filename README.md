@@ -1,8 +1,29 @@
-# HomeFinance planning documents
+# HomeFinance
 
-These Markdown files are the planning baseline for the HomeFinance MVP.
+HomeFinance is a private household finance app for monthly transaction review. Product scope and tracked work are documented in [PRD.md](PRD.md) and [USER_STORIES.md](USER_STORIES.md).
 
-- [Product requirements](PRD.md) define the household monthly review experience, access model, and current product scope.
-- [Implementation backlog](USER_STORIES.md) tracks demonstrable stories, tasks, and applicable testing work.
+## Current stack
 
-The current MVP uses React with TypeScript, Node.js, and MySQL/MariaDB, with an initial deployment target of the existing Hostinger Premium plan and `finance.dhanesh.org`. The app accepts monthly transaction CSV uploads; daily tracking and automatic bank connections are out of scope for the first release.
+- React and TypeScript frontend in `frontend/`
+- Node.js and Express API in `backend/`
+- MySQL/MariaDB will be added in a later milestone
+
+## Run locally
+
+Install Node.js 24 LTS and npm. In one Terminal window:
+
+```sh
+cd backend
+npm install
+npm run dev
+```
+
+In a second Terminal window:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open the local address printed by Vite. The page checks the API health endpoint through the development proxy. No database or financial data is used by this starter.

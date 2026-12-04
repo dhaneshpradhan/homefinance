@@ -40,8 +40,9 @@ Tasks:
 
 - [x] Create a GitHub account.
 - [x] Enable MFA on the GitHub account and save recovery codes securely.
-- [ ] Create a private HomeFinance repository; add a README, `.gitignore`, branch protection, and a clear default branch.
-- [ ] Add a basic React + TypeScript frontend and Node.js backend structure with local development instructions.
+- [x] Create a private HomeFinance repository with `main` as the default branch, add `README.md` and `.gitignore`, and commit/push the planning documents.
+- [ ] Enforce branch protection on `main` when the repository plan supports it; GitHub currently reports that rules are not enforced for this private repo.
+- [x] Add a basic React + TypeScript frontend and Node.js backend structure with local development instructions.
 - [ ] Confirm Hostinger Premium can run the selected Node.js app and identify its deployment, environment-variable, database, upload, and logging limits.
 - [ ] Create a separate MySQL/MariaDB database and least-privilege application user; keep credentials out of the repository.
 - [ ] Configure the `finance.dhanesh.org` subdomain to point to the app without changing the apex `dhanesh.org` WordPress records.
