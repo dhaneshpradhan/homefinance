@@ -84,10 +84,10 @@ Tasks:
 
 Tasks:
 
-- [ ] Create and version database migrations for users, households, memberships, invitations, accounts, audit events, and application sessions as appropriate.
-- [ ] Support many memberships per household; do not hard-code two users or a fixed household-member cap.
-- [ ] Add household-scoped foreign keys, indexes, and uniqueness constraints where supported by MySQL/MariaDB.
-- [ ] Build server-side household context resolution from the authenticated session.
+- [x] Create and version database migrations for users, households, memberships, invitations, accounts, audit events, and application sessions as appropriate.
+- [x] Support many memberships per household; do not hard-code two users or a fixed household-member cap.
+- [x] Add household-scoped foreign keys, indexes, and uniqueness constraints where supported by MySQL/MariaDB.
+- [x] Build server-side household context resolution from the authenticated session.
 - [ ] Require household context in repositories/services for every household-data query and mutation.
 - [ ] Create test fixtures for at least two separate households with multiple members in one household.
 - [ ] **Verification:** Test cross-household ID access, missing household context, membership removal, and attempted references to another household’s records; all must be denied.

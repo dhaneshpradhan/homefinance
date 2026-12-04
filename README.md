@@ -6,11 +6,25 @@ HomeFinance is a private household finance app for monthly transaction review. P
 
 - React and TypeScript frontend in `frontend/`
 - Node.js and Express API in `backend/`
-- MySQL/MariaDB will be added in a later milestone
+- MySQL/MariaDB schema migration and connection-pool foundation in `backend/migrations/` and `backend/src/db/`; app data integration follows in later stories
 
 ## Run locally
 
-Install Node.js 24 LTS and npm. In one Terminal window:
+Install Node.js 24 LTS and npm. Copy the local database template, then edit `backend/.env` with the password you created for `homefinance_app` (never commit this file):
+
+```sh
+cp backend/.env.example backend/.env
+chmod 600 backend/.env
+```
+
+Run the database connection check once:
+
+```sh
+cd backend
+npm run db:check
+```
+
+In one Terminal window, start the API:
 
 ```sh
 cd backend
@@ -18,7 +32,7 @@ npm install
 npm run dev
 ```
 
-In a second Terminal window:
+In a second Terminal window, start the frontend:
 
 ```sh
 cd frontend
@@ -26,4 +40,4 @@ npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. The page checks the API health endpoint through the development proxy. No database or financial data is used by this starter.
+Open the local address printed by Vite. The page checks the API health endpoint through the development proxy. The current UI and health endpoint do not query the database or use financial data. The initial household schema is in `backend/migrations/0001_household_foundation.sql`.
