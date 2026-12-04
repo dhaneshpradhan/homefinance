@@ -1,6 +1,6 @@
 # HomeFinance API
 
-Express API for the HomeFinance React application.
+Express API for the HomeFinance React application. Passwords, sessions, email verification, and TOTP/recovery flows use Better Auth. Household membership and invitation authorization remain application-owned.
 
 ## Household data isolation rules
 
@@ -11,14 +11,14 @@ Express API for the HomeFinance React application.
 - Pass the verified household context into repository methods; every query for household-owned data must include that household ID.
 - Use the household-scoped foreign keys in the migration to prevent records from referencing a member or account in another household.
 - Household ownership labels do not change visibility: all active household members share the household finance data. Validate that `ownership_type` and `owner_user_id` agree in the server before saving an account label.
-- Store only hashes of invitation and session tokens. Never store their raw values.
-- TOTP secrets are per-user and must be encrypted by the application before writing `totp_secret_ciphertext`; keep the encryption key outside the database and repository.
+- Invitation tokens are stored as hashes. Better Auth owns session-token handling and cookie security.
+- Better Auth encrypts TOTP secrets and recovery codes using `BETTER_AUTH_SECRET`; keep that key outside the database and repository.
 - Keep audit metadata minimal. Never include passwords, session tokens, TOTP secrets, full statement rows, or transaction descriptions.
 
-The login and session-creation flow is not implemented yet, so guarded household routes correctly reject requests until a valid MFA-verified session exists.
+Public sign-up is disabled until the controlled owner-bootstrap and invitation flows are in place. The session guard calls Better Auth with cookie-cache bypass enabled, so only a database-backed, verified MFA session can reach household middleware.
 
 ## Database foundation
 
-`migrations/0001_household_foundation.sql` defines users, households, active/removable memberships, invitations, account labels, sessions, and audit events. Transaction and budget tables will be added in later milestones.
+`migrations/0001_household_foundation.sql` defines households, memberships, invitations, account labels, and audit events. `migrations/0002_better_auth.sql` adds Better Auth identity, credential, session, verification, and TOTP tables. Transaction and budget tables will be added in later milestones.
 
-Copy `.env.example` to `.env` for local development and fill in local database credentials. Run `npm run db:check` to confirm the app account can connect. The database pool is created on first use with `getDatabasePool()`; TLS should be enabled for hosted database connections after confirming the host's certificate settings. `.env` is ignored by Git.
+Copy `.env.example` to `.env` for local development and fill in local database credentials plus a unique `BETTER_AUTH_SECRET`. Run `npm run db:check` to confirm the app account can connect. The database pool is created on first use with `getDatabasePool()`; TLS should be enabled for hosted database connections after confirming the host's certificate settings. `.env` is ignored by Git.

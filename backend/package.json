@@ -10,6 +10,7 @@
     "db:check": "node --env-file=.env --import tsx src/db-check.ts"
   },
   "dependencies": {
+    "better-auth": "^1.7.29",
     "cookie": "^1.1.1",
     "express": "^5.3.0",
     "mysql2": "^3.26.1"

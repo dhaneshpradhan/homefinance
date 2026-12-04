@@ -128,7 +128,7 @@ Tasks:
 
 Tasks:
 
-- [ ] Select and document a maintained Node.js authentication/session library and MFA implementation.
+- [x] Select and document Better Auth for Node.js email/password sessions and TOTP/recovery, with custom household membership and invitation controls.
 - [ ] Store password hashes using a modern slow password-hashing algorithm; never store readable passwords.
 - [ ] Implement verified password sign-in, account recovery, rate limits, and generic failure responses.
 - [ ] Implement per-user TOTP enrollment: show QR/setup key only during enrollment, confirm enrollment with a valid code, then require MFA for sign-in.

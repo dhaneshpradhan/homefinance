@@ -6,7 +6,8 @@ HomeFinance is a private household finance app for monthly transaction review. P
 
 - React and TypeScript frontend in `frontend/`
 - Node.js and Express API in `backend/`
-- MySQL/MariaDB schema migration and connection-pool foundation in `backend/migrations/` and `backend/src/db/`; app data integration follows in later stories
+- Better Auth for individual accounts, server-managed sessions, email verification, and authenticator-app MFA
+- MySQL/MariaDB schema migrations and connection pool in `backend/migrations/` and `backend/src/db/`
 
 ## Run locally
 

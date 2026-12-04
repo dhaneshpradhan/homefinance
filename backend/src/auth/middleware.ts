@@ -1,44 +1,25 @@
-import { createHash } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
-import { parse } from 'cookie'
+import { fromNodeHeaders } from 'better-auth/node'
 import type { RowDataPacket } from 'mysql2'
+import { auth } from './auth.js'
 import { getDatabasePool } from '../db/pool.js'
 import type { HouseholdContext } from './context.js'
 
-type SessionRow = RowDataPacket & { userId: string }
 type MembershipRow = RowDataPacket & { householdId: string; role: 'owner' | 'member' }
-
-function sessionCookieName(): string {
-  return process.env.SESSION_COOKIE_NAME ??
-    (process.env.NODE_ENV === 'production' ? '__Host-homefinance_session' : 'homefinance_session')
-}
 
 function unauthorized(response: Response) {
   return response.status(401).json({ error: 'Authentication required' })
 }
 
 export async function requireAuthenticated(request: Request, response: Response, next: NextFunction) {
-  const cookies = parse(request.headers.cookie ?? '')
-  const token = cookies[sessionCookieName()]
-  if (!token) return unauthorized(response)
-
-  const tokenHash = createHash('sha256').update(token).digest('hex')
-
   try {
-    const [rows] = await getDatabasePool().execute<SessionRow[]>(
-      `SELECT user_id AS userId
-       FROM app_sessions
-       WHERE session_token_hash = ?
-         AND revoked_at IS NULL
-         AND expires_at > UTC_TIMESTAMP(3)
-         AND mfa_verified_at IS NOT NULL
-       LIMIT 1`,
-      [tokenHash],
-    )
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(request.headers),
+      query: { disableCookieCache: true },
+    })
 
-    const session = rows[0]
-    if (!session) return unauthorized(response)
-    request.authenticatedUser = { userId: session.userId }
+    if (!session?.user.emailVerified) return unauthorized(response)
+    request.authenticatedUser = { userId: session.user.id }
     return next()
   } catch {
     return response.status(503).json({ error: 'Authentication service unavailable' })
