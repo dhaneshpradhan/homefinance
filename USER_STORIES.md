@@ -64,11 +64,11 @@ Tasks:
 
 Tasks:
 
-- [ ] Set up React + TypeScript application routing and shared page layout.
-- [ ] Add navigation labels for Overview, Imports, Transactions, Budget, Reports, and Household Settings.
-- [ ] Add responsive layouts for narrow and wide screens.
+- [x] Set up React + TypeScript application routing and shared page layout.
+- [x] Add navigation labels for Overview, Imports, Transactions, Budget, Reports, and Household Settings.
+- [x] Add responsive layouts for narrow and wide screens.
 - [ ] Add loading, empty, unavailable, and error states for data-driven pages.
-- [ ] Add accessible labels, keyboard focus, and visible focus states for the shell controls.
+- [x] Add accessible labels, keyboard focus, and visible focus states for the shell controls.
 - [ ] **Verification:** Check the navigation at desktop and mobile widths and run an accessibility smoke check for keyboard navigation and form labels.
 
 **Acceptance criteria:** A user can navigate the complete MVP shell on desktop and phone sizes; no financial information is shown on public pages.
