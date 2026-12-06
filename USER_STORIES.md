@@ -132,7 +132,7 @@ Tasks:
 - [x] Select and document Better Auth for Node.js email/password sessions and TOTP/recovery, with custom household membership and invitation controls.
 - [ ] Store password hashes using a modern slow password-hashing algorithm; never store readable passwords.
 - [ ] Implement verified password sign-in, account recovery, rate limits, and generic failure responses.
-- [ ] Implement per-user TOTP enrollment: show QR/setup key only during enrollment, confirm enrollment with a valid code, then require MFA for sign-in.
+- [x] Implement per-user TOTP enrollment: show the setup key only during enrollment, confirm enrollment with a valid code, then require MFA for household routes and sign-in.
 - [ ] Encrypt each TOTP secret at rest with a key kept outside the database and source repository.
 - [ ] Generate single-use recovery codes and store only protected verifiers/hashes; show them once and allow replacement.
 - [ ] Use server-managed sessions with secure, HttpOnly, SameSite cookies; regenerate session after sign-in and invalidate server session on logout/revocation.

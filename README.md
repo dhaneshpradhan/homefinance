@@ -1,6 +1,6 @@
 # HomeFinance
 
-For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. The local email verification URL appears in the backend terminal. After verification, create the household. Production email delivery and authenticator verification are still pending.
+For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. The local email verification URL appears in the backend terminal. After verification, set up an authenticator and create the household. Production email delivery and member invitations are still pending.
 
 HomeFinance is a private household finance app for monthly transaction review. Product scope and tracked work are documented in [PRD.md](PRD.md) and [USER_STORIES.md](USER_STORIES.md).
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
 import './App.css'
 
 type ApiStatus = 'checking' | 'connected' | 'unavailable'
@@ -81,6 +81,20 @@ function ApiIndicator({ status }: { status: ApiStatus }) {
   )
 }
 
+type AuthErrorResponse = { message?: string; error?: string | { message?: string } }
+
+async function responseError(response: Response, fallback: string): Promise<string> {
+  const data = await response.json().catch(() => null) as AuthErrorResponse | null
+  return data?.message ?? (typeof data?.error === 'string' ? data.error : data?.error?.message) ?? fallback
+}
+
+async function getCurrentUser(): Promise<{ twoFactorEnabled?: boolean } | null> {
+  const response = await fetch('/api/auth/get-session', { credentials: 'include' })
+  if (!response.ok) return null
+  const data = await response.json().catch(() => null) as { user?: { twoFactorEnabled?: boolean } } | null
+  return data?.user ?? null
+}
+
 function AppLayout() {
   const apiStatus = useApiStatus()
 
@@ -93,6 +107,7 @@ function AppLayout() {
         </Link>
         <div className="topbar-actions">
           <ApiIndicator status={apiStatus} />
+          <Link className="sign-in-link" to="/security/setup">Security</Link>
           <Link className="sign-in-link" to="/sign-in">Sign in</Link>
           <Link className="sign-in-link" to="/create-account">First-time setup</Link>
         </div>
@@ -152,8 +167,14 @@ function SectionPage({ section, apiStatus }: { section: Section; apiStatus: ApiS
 
 function SignInPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedNextPath = searchParams.get('next')
+  const nextPath = requestedNextPath === '/onboarding/household' ? requestedNextPath : '/overview'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [awaitingSecondFactor, setAwaitingSecondFactor] = useState(false)
+  const [usingBackupCode, setUsingBackupCode] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -168,15 +189,40 @@ function SignInPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       })
-      const data = await response.json().catch(() => null) as { twoFactorRedirect?: boolean; message?: string; error?: { message?: string } } | null
-      if (!response.ok) throw new Error(data?.message ?? data?.error?.message ?? 'Sign-in failed. Check your email and password, and verify your email address.')
+      if (!response.ok) throw new Error(await responseError(response, 'Sign-in failed. Check your email and password, and verify your email address.'))
+      const data = await response.json().catch(() => null) as { twoFactorRedirect?: boolean } | null
       if (data?.twoFactorRedirect) {
-        setMessage('This account needs an authenticator verification screen, which is coming in the next security step.')
+        setPassword('')
+        setAwaitingSecondFactor(true)
+        setMessage('Enter the current code from your authenticator app.')
         return
       }
-      navigate('/onboarding/household')
+      const user = await getCurrentUser()
+      if (user?.twoFactorEnabled) navigate(nextPath)
+      else navigate(`/security/setup?next=${encodeURIComponent(nextPath)}`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Sign-in failed. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSecondFactor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setMessage('')
+    try {
+      const endpoint = usingBackupCode ? 'verify-backup-code' : 'verify-totp'
+      const response = await fetch(`/api/auth/two-factor/${endpoint}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code.trim() }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'That code could not be verified. Try the latest code from your authenticator app.'))
+      navigate(nextPath)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Code verification failed. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -192,14 +238,27 @@ function SignInPage() {
         <p className="eyebrow">Private household finance</p>
         <h1 id="sign-in-title">Sign in</h1>
         <p className="page-description">Sign in to continue to your household’s monthly review.</p>
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <label htmlFor="signin-email">Email address</label>
-          <input id="signin-email" name="email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
-          <label htmlFor="signin-password">Password</label>
-          <input id="signin-password" name="password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
-          <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          {message && <p className="form-message" role="status">{message}</p>}
-        </form>
+        {awaitingSecondFactor ? (
+          <form className="auth-form" onSubmit={handleSecondFactor}>
+            <p className="page-description factor-description">{usingBackupCode ? 'Enter one unused recovery code.' : 'Enter the six-digit code currently shown in your authenticator app.'}</p>
+            <label htmlFor="signin-code">{usingBackupCode ? 'Recovery code' : 'Authenticator code'}</label>
+            <input id="signin-code" name="code" inputMode={usingBackupCode ? 'text' : 'numeric'} autoComplete="one-time-code" maxLength={usingBackupCode ? 64 : 6} required value={code} onChange={(event) => setCode(event.target.value)} />
+            <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and sign in'}</button>
+            <button className="text-button" type="button" onClick={() => { setUsingBackupCode(!usingBackupCode); setCode(''); setMessage('') }}>
+              {usingBackupCode ? 'Use authenticator code' : 'Use a recovery code'}
+            </button>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </form>
+        ) : (
+          <form className="auth-form" onSubmit={handleSubmit}>
+            <label htmlFor="signin-email">Email address</label>
+            <input id="signin-email" name="email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
+            <label htmlFor="signin-password">Password</label>
+            <input id="signin-password" name="password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+            <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </form>
+        )}
         <p className="auth-switch">Setting up this app for the first time? <Link to="/create-account">Create the owner account</Link></p>
       </section>
     </main>
@@ -231,14 +290,13 @@ function CreateAccountPage() {
           name: displayName,
           email,
           password,
-          callbackURL: `${window.location.origin}/onboarding/household`,
+          callbackURL: `${window.location.origin}/security/setup?next=%2Fonboarding%2Fhousehold`,
         }),
       })
-      const data = await response.json().catch(() => null) as { message?: string; error?: { message?: string } } | null
-      if (!response.ok) throw new Error(data?.message ?? data?.error?.message ?? 'Owner account setup failed. Check the one-time setup code and try again.')
+      if (!response.ok) throw new Error(await responseError(response, 'Owner account setup failed. Check the one-time setup code and try again.'))
       setSubmitted(true)
       setBootstrapToken('')
-      setMessage('Account created. Verify your email using the link printed in the backend terminal, then sign in to finish household setup.')
+      setMessage('Account created. Verify your email using the link printed in the backend terminal, then set up your authenticator and household.')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Account setup failed. Please try again.')
     } finally {
@@ -287,8 +345,9 @@ function HouseholdSetupPage() {
   useEffect(() => {
     fetch('/api/auth/get-session', { credentials: 'include' })
       .then(async (response) => {
-        const data = await response.json().catch(() => null) as { user?: unknown } | null
+        const data = await response.json().catch(() => null) as { user?: { twoFactorEnabled?: boolean } } | null
         if (!response.ok || !data?.user) navigate('/sign-in', { replace: true })
+        else if (!data.user.twoFactorEnabled) navigate('/security/setup?next=%2Fonboarding%2Fhousehold', { replace: true })
       })
       .catch(() => setMessage('Could not check your sign-in. Make sure the API is running, then try again.'))
       .finally(() => setCheckingSession(false))
@@ -305,8 +364,7 @@ function HouseholdSetupPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, reportingCurrency, timezone }),
       })
-      const data = await response.json().catch(() => null) as { error?: string } | null
-      if (!response.ok) throw new Error(data?.error ?? 'Household setup failed. Please try again.')
+      if (!response.ok) throw new Error(await responseError(response, 'Household setup failed. Please try again.'))
       navigate('/overview', { replace: true })
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Household setup failed. Please try again.')
@@ -348,12 +406,151 @@ function HouseholdSetupPage() {
   )
 }
 
+function SecuritySetupPage() {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedNextPath = searchParams.get('next')
+  const nextPath = requestedNextPath === '/onboarding/household' ? requestedNextPath : '/overview'
+  const [checkingSession, setCheckingSession] = useState(true)
+  const [phase, setPhase] = useState<'password' | 'enroll' | 'recovery'>('password')
+  const [password, setPassword] = useState('')
+  const [totpSecret, setTotpSecret] = useState('')
+  const [totpCode, setTotpCode] = useState('')
+  const [backupCodes, setBackupCodes] = useState<string[]>([])
+  const [savedCodes, setSavedCodes] = useState(false)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    getCurrentUser()
+      .then((user) => {
+        if (!user) navigate('/sign-in', { replace: true })
+        else if (user.twoFactorEnabled) navigate(nextPath, { replace: true })
+      })
+      .catch(() => setMessage('Could not check your sign-in. Make sure the API is running, then try again.'))
+      .finally(() => setCheckingSession(false))
+  }, [navigate, nextPath])
+
+  async function handleEnable(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/auth/two-factor/enable', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, method: 'totp' }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Authenticator setup could not start. Check your password and try again.'))
+      const data = await response.json().catch(() => null) as { totpURI?: string; backupCodes?: string[] } | null
+      if (!data?.totpURI || !Array.isArray(data.backupCodes)) throw new Error('The authenticator setup response was incomplete. Please try again.')
+      const parsedSecret = new URL(data.totpURI).searchParams.get('secret')
+      if (!parsedSecret) throw new Error('The authenticator setup key was missing. Please try again.')
+      setTotpSecret(parsedSecret)
+      setBackupCodes(data.backupCodes)
+      setPassword('')
+      setPhase('enroll')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Authenticator setup could not start.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleVerifyAuthenticator(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/auth/two-factor/verify-totp', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: totpCode.trim() }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'That code did not verify. Enter the latest code from your authenticator app.'))
+      setTotpSecret('')
+      setTotpCode('')
+      setPhase('recovery')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Code verification failed. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyText(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage(`${label} copied. Store it somewhere private.`)
+    } catch {
+      setMessage('Copy is unavailable in this browser. Select and copy the text directly.')
+    }
+  }
+
+  async function finishSetup() {
+    setBackupCodes([])
+    setSavedCodes(false)
+    navigate(`/sign-in?next=${encodeURIComponent(nextPath)}`, { replace: true })
+  }
+
+  return (
+    <main className="sign-in-page">
+      <section className="page-card sign-in-card" aria-labelledby="security-setup-title">
+        <Link className="brand sign-in-brand" to="/overview">
+          <span className="brand-mark" aria-hidden="true">H</span>
+          <span>HomeFinance</span>
+        </Link>
+        <p className="eyebrow">Account security</p>
+        <h1 id="security-setup-title">Set up your authenticator</h1>
+        <p className="page-description">HomeFinance requires an authenticator code before your account can access household data.</p>
+        {checkingSession ? <p role="status">Checking your sign-in…</p> : phase === 'password' ? (
+          <form className="auth-form" onSubmit={handleEnable}>
+            <p className="security-note">Use an authenticator app that supports standard TOTP codes. We’ll show a setup key and recovery codes once.</p>
+            <label htmlFor="mfa-password">Confirm your password</label>
+            <input id="mfa-password" name="password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+            <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Preparing setup…' : 'Get authenticator setup key'}</button>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </form>
+        ) : phase === 'enroll' ? (
+          <form className="auth-form" onSubmit={handleVerifyAuthenticator}>
+            <p className="security-note">In your authenticator app, add an account named HomeFinance and enter this setup key. The key is a secret; don’t share or screenshot it.</p>
+            <label htmlFor="totp-secret">Private setup key</label>
+            <code id="totp-secret" className="secret-value">{totpSecret}</code>
+            <button className="text-button" type="button" onClick={() => void copyText(totpSecret, 'Setup key')}>Copy setup key</button>
+            <label htmlFor="totp-code">Current six-digit authenticator code</label>
+            <input id="totp-code" name="totpCode" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={totpCode} onChange={(event) => setTotpCode(event.target.value)} />
+            <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify authenticator'}</button>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </form>
+        ) : (
+          <div className="auth-form">
+            <p className="security-note">Save these recovery codes somewhere private. Each code can be used once if you lose access to your authenticator. After this, sign in again with your password and authenticator code.</p>
+            <div className="backup-code-list" aria-label="Recovery codes">
+              {backupCodes.map((backupCode) => <code key={backupCode}>{backupCode}</code>)}
+            </div>
+            <button className="text-button" type="button" onClick={() => void copyText(backupCodes.join('\n'), 'Recovery codes')}>Copy recovery codes</button>
+            <label className="checkbox-label">
+              <input type="checkbox" checked={savedCodes} onChange={(event) => setSavedCodes(event.target.checked)} />
+              I saved these recovery codes somewhere private.
+            </label>
+            <button className="primary-button" type="button" disabled={!savedCodes} onClick={finishSetup}>Continue to sign in</button>
+            {message && <p className="form-message" role="status">{message}</p>}
+          </div>
+        )}
+      </section>
+    </main>
+  )
+}
+
 function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/sign-in" element={<SignInPage />} />
         <Route path="/create-account" element={<CreateAccountPage />} />
+        <Route path="/security/setup" element={<SecuritySetupPage />} />
         <Route path="/onboarding/household" element={<HouseholdSetupPage />} />
         <Route path="/*" element={<AppLayout />} />
       </Routes>

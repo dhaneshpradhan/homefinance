@@ -121,6 +121,26 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === '/two-factor/verify-totp' && ctx.context.session?.user.id) {
+        // TOTP enrollment replaces the active session; remove every older session
+        // too, so a password-only session from another device cannot continue.
+        await getDatabasePool().execute(
+          'DELETE FROM auth_sessions WHERE user_id = ?',
+          [ctx.context.session.user.id],
+        )
+      }
+
+      if (ctx.path === '/two-factor/verify-totp' || ctx.path === '/two-factor/verify-backup-code') {
+        const verifiedSession = ctx.context.newSession
+        if (verifiedSession) {
+          // A successful second factor replaces any older password-only sessions.
+          await getDatabasePool().execute(
+            'DELETE FROM auth_sessions WHERE user_id = ? AND id <> ?',
+            [verifiedSession.user.id, verifiedSession.session.id],
+          )
+        }
+      }
+
       if (ctx.path !== '/sign-up/email') return
       const email = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase() : ''
       if (!email) return
@@ -138,6 +158,7 @@ export const auth = betterAuth({
   plugins: [
     twoFactor({
       issuer: 'HomeFinance',
+      storeBackupCodes: 'encrypted',
       schema: {
         user: {
           fields: {

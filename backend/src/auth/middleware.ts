@@ -19,7 +19,13 @@ export async function requireAuthenticated(request: Request, response: Response,
     })
 
     if (!session?.user.emailVerified) return unauthorized(response)
-    request.authenticatedUser = { userId: session.user.id, email: session.user.email }
+    if (!session.user.twoFactorEnabled) {
+      return response.status(403).json({
+        error: 'Authenticator setup and verification are required',
+        code: 'MFA_REQUIRED',
+      })
+    }
+    request.authenticatedUser = { userId: session.user.id, email: session.user.email, mfaVerified: true }
     return next()
   } catch {
     return response.status(503).json({ error: 'Authentication service unavailable' })

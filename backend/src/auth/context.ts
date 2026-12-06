@@ -1,6 +1,7 @@
 export type AuthenticatedPrincipal = {
   userId: string
   email: string
+  mfaVerified: true
 }
 
 export type HouseholdContext = {
