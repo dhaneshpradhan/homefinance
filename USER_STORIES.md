@@ -109,11 +109,12 @@ Tasks:
 - [x] Add a verified-owner-only API operation that transactionally creates the household and initial owner membership.
 - [x] Build the owner sign-up, sign-in, and household setup pages; local verification links are available in the backend terminal.
 - [ ] Configure production email delivery and complete verification with the provider.
-- [ ] Build owner-only member management and invitation creation; do not impose a product-level fixed member count.
-- [ ] Generate single-use invitation tokens, store only token hashes, and apply expiration and abuse/rate limits.
-- [ ] Build the invite acceptance page with email verification and account setup.
-- [ ] Support invitation expiry, resend, cancellation, duplicate email, existing-user, and removed-member cases.
-- [ ] Audit invite creation, acceptance, cancellation, and membership removal without logging the invitation token.
+- [x] Build owner-only invitation create/list/resend/revoke screens and an active-member list; do not impose a product-level fixed member count.
+- [x] Generate random single-use invitation tokens, store only SHA-256 token hashes, expire after seven days, and rate-limit invite creation.
+- [x] Build invite acceptance with email matching, verified account setup, and required authenticator MFA.
+- [x] Support invitation expiry, resend, cancellation, duplicate email, existing-user, and removed-member reactivation cases.
+- [x] Audit invite creation, acceptance, resend, and cancellation without logging raw tokens.
+- [ ] Add owner-initiated member removal and ownership-transfer handling.
 - [ ] **Verification:** Test concurrent invite acceptance, replayed/expired tokens, non-owner invite attempts, duplicate invites, and adding/removing several household members.
 
 **Acceptance criteria:** The owner can invite multiple users and see membership status. Each invitee gets an individual account. Expired or reused invitations fail safely. Household membership has no fixed product cap, subject to platform protections.

@@ -88,11 +88,20 @@ async function responseError(response: Response, fallback: string): Promise<stri
   return data?.message ?? (typeof data?.error === 'string' ? data.error : data?.error?.message) ?? fallback
 }
 
-async function getCurrentUser(): Promise<{ twoFactorEnabled?: boolean } | null> {
+async function getCurrentUser(): Promise<{ twoFactorEnabled?: boolean; email?: string; name?: string } | null> {
   const response = await fetch('/api/auth/get-session', { credentials: 'include' })
   if (!response.ok) return null
-  const data = await response.json().catch(() => null) as { user?: { twoFactorEnabled?: boolean } } | null
+  const data = await response.json().catch(() => null) as { user?: { twoFactorEnabled?: boolean; email?: string; name?: string } } | null
   return data?.user ?? null
+}
+
+function invitationRoute(token: string): string | null {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null
+  return '/accept-invitation'
+}
+
+function safeNextRoute(value: string | null): string {
+  return value === '/onboarding/household' || value === '/accept-invitation' ? value : '/overview'
 }
 
 function AppLayout() {
@@ -133,7 +142,7 @@ function AppLayout() {
               <Route
                 key={section.path}
                 path={section.path}
-                element={<SectionPage section={section} apiStatus={apiStatus} />}
+                element={section.path === '/household' ? <HouseholdSettingsPage /> : <SectionPage section={section} apiStatus={apiStatus} />}
               />
             ))}
             <Route path="/" element={<Navigate to="/overview" replace />} />
@@ -165,11 +174,183 @@ function SectionPage({ section, apiStatus }: { section: Section; apiStatus: ApiS
   )
 }
 
+type HouseholdInfo = { id: string; name: string; role: 'owner' | 'member'; reportingCurrency: string; timezone: string }
+type HouseholdMember = { userId: string; displayName: string; email: string; role: 'owner' | 'member'; joinedAt: string }
+type HouseholdInvite = { id: string; invitedEmail: string; createdAt: string; expiresAt: string; status: 'pending' | 'accepted' | 'revoked' | 'expired' }
+
+function HouseholdSettingsPage() {
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null)
+  const [members, setMembers] = useState<HouseholdMember[]>([])
+  const [invitations, setInvitations] = useState<HouseholdInvite[]>([])
+  const [email, setEmail] = useState('')
+  const [shareLink, setShareLink] = useState('')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
+      setMessage('')
+      try {
+        const response = await fetch('/api/me/households', { credentials: 'include' })
+        if (!response.ok) throw new Error(await responseError(response, 'Sign in with authenticator verification before opening household settings.'))
+        const data = await response.json() as { households: HouseholdInfo[] }
+        const current = data.households[0]
+        if (!current) throw new Error('No active household is linked to this account.')
+        const memberResponse = await fetch(`/api/households/${current.id}/members`, { credentials: 'include' })
+        if (!memberResponse.ok) throw new Error(await responseError(memberResponse, 'Household members could not be loaded.'))
+        const memberData = await memberResponse.json() as { members: HouseholdMember[] }
+        let inviteData: HouseholdInvite[] = []
+        if (current.role === 'owner') {
+          const inviteResponse = await fetch(`/api/households/${current.id}/invitations`, { credentials: 'include' })
+          if (!inviteResponse.ok) throw new Error(await responseError(inviteResponse, 'Invitations could not be loaded.'))
+          inviteData = (await inviteResponse.json() as { invitations: HouseholdInvite[] }).invitations
+        }
+        if (active) {
+          setHousehold(current)
+          setMembers(memberData.members)
+          setInvitations(inviteData)
+        }
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : 'Household settings could not be loaded.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [refreshKey])
+
+  async function createInvitation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!household) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/invitations`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Invitation could not be created.'))
+      const data = await response.json() as { invitation: { acceptanceUrl: string } }
+      setEmail('')
+      setShareLink(data.invitation.acceptanceUrl)
+      setMessage('Invitation created. Copy the link below and share it with the invited person. The link is shown only once.')
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Invitation could not be created.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function invitationAction(invitation: HouseholdInvite, action: 'resend' | 'revoke') {
+    if (!household) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/invitations/${invitation.id}${action === 'resend' ? '/resend' : ''}`, {
+        method: action === 'resend' ? 'POST' : 'DELETE',
+        credentials: 'include',
+      })
+      if (!response.ok) throw new Error(await responseError(response, `Invitation could not be ${action === 'resend' ? 'resent' : 'revoked'}.`))
+      if (action === 'resend') {
+        const data = await response.json() as { invitation: { acceptanceUrl: string } }
+        setShareLink(data.invitation.acceptanceUrl)
+        setMessage('A replacement link was created. Copy and share the new link below.')
+      } else {
+        setShareLink('')
+        setMessage('Invitation revoked. Its link can no longer be used.')
+      }
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Invitation update failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareLink)
+      setMessage('Invitation link copied. Share it only with the invited person.')
+    } catch {
+      setMessage('Copy is unavailable in this browser. Select and copy the link directly.')
+    }
+  }
+
+  return (
+    <section className="page-card household-settings" aria-labelledby="household-title">
+      <p className="eyebrow">Household settings</p>
+      <h1 id="household-title">Members and invitations</h1>
+      {loading ? <p role="status">Loading household settings…</p> : household && (
+        <>
+          <p className="page-description">{household.name} · {household.reportingCurrency} · {household.timezone}</p>
+          <h2>Members</h2>
+          <ul className="household-list">
+            {members.map((member) => (
+              <li key={member.userId}>
+                <span><strong>{member.displayName || member.email}</strong><small>{member.email}</small></span>
+                <span className="member-role">{member.role}</span>
+              </li>
+            ))}
+          </ul>
+          {household.role === 'owner' && (
+            <>
+              <h2>Invite someone</h2>
+              <p className="section-note">There is no fixed member count. Invitation links expire after seven days. Share each one-time link only with its invited email address.</p>
+              <form className="invite-form" onSubmit={createInvitation}>
+                <label htmlFor="invite-email">Email address</label>
+                <div className="invite-form-row">
+                  <input id="invite-email" type="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
+                  <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create invitation'}</button>
+                </div>
+              </form>
+              {shareLink && (
+                <div className="share-link-panel">
+                  <label htmlFor="new-invitation-link">One-time invitation link</label>
+                  <div className="invite-form-row">
+                    <input id="new-invitation-link" type="text" readOnly value={shareLink} onFocus={(event) => event.currentTarget.select()} />
+                    <button className="primary-button" type="button" onClick={() => void copyShareLink()}>Copy link</button>
+                  </div>
+                  <p className="field-hint">This token is not stored in readable form. If you lose the link, resend the invitation.</p>
+                </div>
+              )}
+              <h2>Invitations</h2>
+              {invitations.length === 0 ? <p className="section-note">No invitations yet.</p> : (
+                <ul className="household-list">
+                  {invitations.map((invitation) => (
+                    <li key={invitation.id}>
+                      <span><strong>{invitation.invitedEmail}</strong><small>{invitation.status} · expires {new Date(invitation.expiresAt).toLocaleDateString()}</small></span>
+                      {invitation.status === 'pending' && (
+                        <span className="invitation-actions">
+                          <button className="text-button" type="button" disabled={busy} onClick={() => void invitationAction(invitation, 'resend')}>Resend</button>
+                          <button className="text-button" type="button" disabled={busy} onClick={() => void invitationAction(invitation, 'revoke')}>Revoke</button>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {message && <p className="form-message" role="status">{message}</p>}
+    </section>
+  )
+}
+
 function SignInPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const requestedNextPath = searchParams.get('next')
-  const nextPath = requestedNextPath === '/onboarding/household' ? requestedNextPath : '/overview'
+  const nextPath = safeNextRoute(requestedNextPath)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -409,8 +590,7 @@ function HouseholdSetupPage() {
 function SecuritySetupPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const requestedNextPath = searchParams.get('next')
-  const nextPath = requestedNextPath === '/onboarding/household' ? requestedNextPath : '/overview'
+  const nextPath = safeNextRoute(searchParams.get('next'))
   const [checkingSession, setCheckingSession] = useState(true)
   const [phase, setPhase] = useState<'password' | 'enroll' | 'recovery'>('password')
   const [password, setPassword] = useState('')
@@ -544,6 +724,201 @@ function SecuritySetupPage() {
   )
 }
 
+type InvitationPreview = { id: string; invitedEmail: string; householdName: string; expiresAt: string }
+type PendingInvitation = { id: string; invitedEmail: string; householdName: string; expiresAt: string }
+
+function InvitationAcceptancePage() {
+  const navigate = useNavigate()
+  const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '')
+  const returnPath = invitationRoute(token)
+  const [invitation, setInvitation] = useState<InvitationPreview | null>(null)
+  const [currentUser, setCurrentUser] = useState<{ email?: string; twoFactorEnabled?: boolean } | null>(null)
+  const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([])
+  const [displayName, setDisplayName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [accountCreated, setAccountCreated] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function loadInvitation() {
+      try {
+        if (window.location.hash) {
+          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+        }
+        let preview: InvitationPreview | null = null
+        if (token) {
+          if (!returnPath) throw new Error('This invitation link is not valid.')
+          const previewResponse = await fetch('/api/invitations/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            body: JSON.stringify({ token }),
+          })
+          if (!previewResponse.ok) throw new Error(await responseError(previewResponse, 'This invitation has expired, been accepted, or been revoked.'))
+          preview = (await previewResponse.json() as { invitation: InvitationPreview }).invitation
+        }
+        const user = await getCurrentUser()
+        if (!active) return
+        setInvitation(preview)
+        setCurrentUser(user)
+        if (user && !user.twoFactorEnabled) {
+          navigate('/security/setup?next=%2Faccept-invitation', { replace: true })
+          return
+        }
+        if (user) {
+          const invitesResponse = await fetch('/api/me/invitations', { credentials: 'include' })
+          if (!invitesResponse.ok) throw new Error(await responseError(invitesResponse, 'Your pending invitations could not be loaded.'))
+          const invitesData = await invitesResponse.json() as { invitations: PendingInvitation[] }
+          if (active) {
+            setPendingInvitations(invitesData.invitations)
+            if (preview) setInvitation(preview)
+          }
+        } else if (preview) {
+          setEmail(preview.invitedEmail)
+        }
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : 'This invitation could not be loaded.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadInvitation()
+    return () => { active = false }
+  }, [navigate, returnPath, token])
+
+  async function acceptInvitation(invitationId: string) {
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/invitations/accept', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invitationId }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Invitation could not be accepted.'))
+      navigate('/overview', { replace: true })
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Invitation could not be accepted.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createInvitedAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!returnPath) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/auth/sign-up/email', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-HF-Invitation-Token': token,
+        },
+        body: JSON.stringify({
+          name: displayName,
+          email,
+          password,
+          callbackURL: `${window.location.origin}/accept-invitation`,
+        }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Account creation failed. Check that this invitation is current and for this email address.'))
+      setPassword('')
+      setAccountCreated(true)
+      setMessage('Account created. Verify your email using the link printed in the backend terminal. Then set up your authenticator to finish joining the household.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Account creation failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function signOutWrongAccount() {
+    setBusy(true)
+    try {
+      await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include' })
+      navigate('/sign-in?next=%2Faccept-invitation', { replace: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="sign-in-page">
+      <section className="page-card sign-in-card" aria-labelledby="invitation-title">
+        <Link className="brand sign-in-brand" to="/overview">
+          <span className="brand-mark" aria-hidden="true">H</span>
+          <span>HomeFinance</span>
+        </Link>
+        <p className="eyebrow">Household invitation</p>
+        <h1 id="invitation-title">Join a household</h1>
+        {loading ? <p role="status">Checking invitation…</p> : invitation ? (
+          <>
+            <p className="page-description">You’re invited to join <strong>{invitation.householdName}</strong> as <strong>{invitation.invitedEmail}</strong>.</p>
+            {currentUser ? currentUser.email?.toLowerCase() === invitation.invitedEmail.toLowerCase() ? (
+              <div className="auth-form">
+                <p className="security-note">You’re signed in as the invited email. Accepting adds this account to the household and shares its household finance data.</p>
+                {pendingInvitations.filter((item) => item.id === invitation.id).map((item) => (
+                  <button key={item.id} className="primary-button" type="button" disabled={busy} onClick={() => void acceptInvitation(item.id)}>{busy ? 'Accepting…' : `Accept ${item.householdName} invitation`}</button>
+                ))}
+              </div>
+            ) : (
+              <div className="auth-form">
+                <p className="security-note">You’re signed in as {currentUser.email ?? 'another account'}. This invitation is for {invitation.invitedEmail}.</p>
+                <button className="primary-button" type="button" disabled={busy} onClick={() => void signOutWrongAccount()}>Sign out and use invited email</button>
+              </div>
+            ) : (
+              <>
+                <p className="section-note">Already have a HomeFinance account? <Link to="/sign-in?next=%2Faccept-invitation">Sign in to accept</Link>.</p>
+                {!accountCreated && (
+                  <form className="auth-form" onSubmit={createInvitedAccount}>
+                    <label htmlFor="invitee-name">Your name</label>
+                    <input id="invitee-name" name="name" autoComplete="name" required maxLength={120} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+                    <label htmlFor="invitee-email">Invited email</label>
+                    <input id="invitee-email" name="email" type="email" autoComplete="email" required readOnly value={email} />
+                    <label htmlFor="invitee-password">Create a password</label>
+                    <input id="invitee-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
+                    <span className="field-hint">Use at least 12 characters.</span>
+                    <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account and continue'}</button>
+                  </form>
+                )}
+              </>
+            )}
+          </>
+        ) : currentUser ? (
+          <>
+            <p className="page-description">Choose an invitation for <strong>{currentUser.email}</strong>.</p>
+            {pendingInvitations.length ? (
+              <ul className="household-list">
+                {pendingInvitations.map((item) => (
+                  <li key={item.id}>
+                    <span><strong>{item.householdName}</strong><small>Invited as {item.invitedEmail} · expires {new Date(item.expiresAt).toLocaleDateString()}</small></span>
+                    <button className="primary-button" type="button" disabled={busy} onClick={() => void acceptInvitation(item.id)}>{busy ? 'Accepting…' : 'Accept'}</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="section-note">There are no pending invitations for this account.</p>}
+          </>
+        ) : (
+          <>
+            <p className="section-note">Sign in to see invitations sent to your verified email address.</p>
+            <Link className="primary-button invite-signin-button" to="/sign-in?next=%2Faccept-invitation">Sign in</Link>
+          </>
+        )}
+        {message && <p className="form-message" role="status">{message}</p>}
+        <p className="auth-switch">Invitation links are private and expire after seven days.</p>
+      </section>
+    </main>
+  )
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -552,6 +927,7 @@ function App() {
         <Route path="/create-account" element={<CreateAccountPage />} />
         <Route path="/security/setup" element={<SecuritySetupPage />} />
         <Route path="/onboarding/household" element={<HouseholdSetupPage />} />
+        <Route path="/accept-invitation" element={<InvitationAcceptancePage />} />
         <Route path="/*" element={<AppLayout />} />
       </Routes>
     </BrowserRouter>

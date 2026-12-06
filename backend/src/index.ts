@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { toNodeHandler } from 'better-auth/node'
 import type { RowDataPacket } from 'mysql2'
 import { auth } from './auth/auth.js'
-import { requireAuthenticated, requireHouseholdMembership } from './auth/middleware.js'
+import { requireAuthenticated } from './auth/middleware.js'
 import { getDatabasePool } from './db/pool.js'
+import { householdApiRouter } from './households/routes.js'
 
 const app = express()
 const port = Number(process.env.PORT ?? 3001)
@@ -86,8 +87,8 @@ app.post('/api/onboarding/household', requireAuthenticated, async (request, resp
   }
 })
 
-// All household endpoints must live under this route prefix and pass both server-side guards.
-app.use('/api/households/:householdId', requireAuthenticated, requireHouseholdMembership)
+// Household data and invitations pass authentication and membership guards in their router.
+app.use('/api', householdApiRouter)
 
 app.listen(port, host, () => {
   console.log(`HomeFinance API listening at http://${host}:${port}`)

@@ -17,7 +17,12 @@ const expectedTables = [
   'auth_two_factors',
   'owner_bootstrap_state',
 ]
-const expectedMigrations = ['0001_household_foundation', '0002_better_auth', '0003_owner_bootstrap']
+const expectedMigrations = [
+  '0001_household_foundation',
+  '0002_better_auth',
+  '0003_owner_bootstrap',
+  '0004_invitation_reservations',
+]
 
 try {
   await pool.query('SELECT 1')
@@ -36,7 +41,7 @@ try {
     if (missingTables.length) console.error(`Missing tables: ${missingTables.join(', ')}`)
     process.exitCode = 1
   } else {
-    console.log('Database connection succeeded; household, Better Auth, and owner bootstrap migrations are present.')
+    console.log('Database connection succeeded; household, Better Auth, onboarding, and invitation migrations are present.')
   }
 } catch (error) {
   console.error('HomeFinance database check failed.')

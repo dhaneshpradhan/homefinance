@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { twoFactor } from 'better-auth/plugins'
+import type { RowDataPacket } from 'mysql2'
 import { getDatabasePool } from '../db/pool.js'
 
 function requiredEnv(name: string): string {
@@ -101,24 +102,41 @@ export const auth = betterAuth({
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path !== '/sign-up/email') return
 
-      const bootstrapSecret = process.env.OWNER_BOOTSTRAP_SECRET
-      const providedSecret = ctx.headers?.get('x-hf-bootstrap-token') ?? null
       const email = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase() : ''
-      if (!bootstrapSecret || !matchesSecret(providedSecret, bootstrapSecret) || !email) {
+      if (!email) {
         throw new APIError('FORBIDDEN', { message: 'Owner setup is unavailable or invalid' })
       }
 
-      // Atomic single-use claim: parallel requests cannot both register the first owner.
-      const [result] = await getDatabasePool().execute(
-        `UPDATE owner_bootstrap_state
-         SET claimed_at = CURRENT_TIMESTAMP(3), owner_email = ?
-         WHERE id = 1 AND claimed_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM app_users LIMIT 1)`,
-        [email],
-      )
-      if (!('affectedRows' in result) || result.affectedRows !== 1) {
-        throw new APIError('FORBIDDEN', { message: 'Owner setup is unavailable or already claimed' })
+      const invitationToken = ctx.headers?.get('x-hf-invitation-token') ?? null
+      if (invitationToken && /^[A-Za-z0-9_-]{43}$/.test(invitationToken)) {
+        const invitationHash = createHash('sha256').update(invitationToken).digest('hex')
+        const [invitations] = await getDatabasePool().execute<RowDataPacket[]>(
+          `SELECT id FROM household_invitations
+           WHERE token_hash = ? AND LOWER(invited_email) = ?
+             AND accepted_at IS NULL AND revoked_at IS NULL
+             AND reserved_by_user_id IS NULL
+             AND expires_at > CURRENT_TIMESTAMP(3)
+           LIMIT 1`,
+          [invitationHash, email],
+        )
+        if (invitations.length === 1) return
       }
+
+      const bootstrapSecret = process.env.OWNER_BOOTSTRAP_SECRET
+      const providedSecret = ctx.headers?.get('x-hf-bootstrap-token') ?? null
+      if (bootstrapSecret && matchesSecret(providedSecret, bootstrapSecret)) {
+        // Atomic single-use claim: parallel requests cannot both register the first owner.
+        const [result] = await getDatabasePool().execute(
+          `UPDATE owner_bootstrap_state
+           SET claimed_at = CURRENT_TIMESTAMP(3), owner_email = ?
+           WHERE id = 1 AND claimed_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM app_users LIMIT 1)`,
+          [email],
+        )
+        if ('affectedRows' in result && result.affectedRows === 1) return
+      }
+
+      throw new APIError('FORBIDDEN', { message: 'Owner setup or invitation is invalid or expired' })
     }),
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path === '/two-factor/verify-totp' && ctx.context.session?.user.id) {
@@ -153,6 +171,21 @@ export const auth = betterAuth({
          WHERE s.id = 1 AND s.owner_email = ? AND s.owner_user_id IS NULL`,
         [email],
       )
+
+      const invitationToken = ctx.headers?.get('x-hf-invitation-token') ?? null
+      if (invitationToken && /^[A-Za-z0-9_-]{43}$/.test(invitationToken)) {
+        const invitationHash = createHash('sha256').update(invitationToken).digest('hex')
+        await getDatabasePool().execute(
+          `UPDATE household_invitations AS i
+           INNER JOIN app_users AS u ON LOWER(u.email) = i.invited_email
+           SET i.reserved_by_user_id = u.id, i.reserved_at = CURRENT_TIMESTAMP(3)
+           WHERE i.token_hash = ? AND LOWER(i.invited_email) = ?
+             AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+             AND i.expires_at > CURRENT_TIMESTAMP(3)
+             AND i.reserved_by_user_id IS NULL`,
+          [invitationHash, email],
+        )
+      }
     }),
   },
   plugins: [
