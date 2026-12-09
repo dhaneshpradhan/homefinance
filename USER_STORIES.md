@@ -181,12 +181,14 @@ Tasks:
 
 Tasks:
 
-- [ ] Create household-scoped expense, income, and transfer category management with archive behavior for used categories.
-- [ ] Build transaction list with month, account, category, status, payee/description, and amount filters.
-- [ ] Build transaction detail/edit flow for date, description, category, and shared review note.
-- [ ] Add review statuses for needs-review and reviewed; keep import/duplicate/error statuses visible.
-- [ ] Record editor identity, timestamp, and meaningful before/after changes in the audit trail.
-- [ ] Handle concurrent edits with version checks or an equivalent conflict message.
+- [x] Create household-scoped expense, income, and transfer category management with archive behavior that keeps existing transaction assignments intact.
+- [x] Build a paginated transaction list with month, account, category, status, description, and amount-range filters.
+- [x] Build transaction editing for date, description, category, review status, and shared review note.
+- [x] Add needs-review and reviewed states; show the import source and retained statement provenance.
+- [x] Record editor identity, timestamp, and privacy-minimized before/after category and status changes in the audit trail.
+- [x] Handle concurrent edits with transaction version checks and a clear conflict message.
+- [x] Suggest categories during statement import by comparing descriptions with categorized transactions from the same household; prefill only strong, unambiguous matches and keep suggestions editable.
+- [x] After assigning a category, find similar uncategorized household transactions and offer explicit individual or batch approval with atomic, audited updates.
 - [ ] **Verification:** Test category ownership, archived-category behavior, date/filter boundaries, search escaping, unauthorized edits, and concurrent edit conflicts.
 
 **Acceptance criteria:** Household members can review the same shared ledger and categorize/edit permitted items. Every result is household-scoped and edits are attributable.

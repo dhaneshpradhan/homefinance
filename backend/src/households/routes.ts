@@ -6,6 +6,7 @@ import type { HouseholdContext } from '../auth/context.js'
 import { getDatabasePool } from '../db/pool.js'
 import { isEmailDeliveryConfigured, sendHouseholdInvitation } from '../email/brevo.js'
 import { householdImportRouter } from '../imports/routes.js'
+import { householdReviewRouter } from './review-routes.js'
 
 type HouseholdRow = RowDataPacket & {
   id: string
@@ -48,6 +49,7 @@ const household = express.Router()
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 
 household.use('/imports', householdImportRouter)
+household.use('/', householdReviewRouter)
 
 function originAllowed(request: Request): boolean {
   return request.get('origin') === (process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173')

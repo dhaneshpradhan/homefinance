@@ -147,6 +147,8 @@ function AppLayout() {
                   ? <HouseholdSettingsPage />
                   : section.path === '/imports'
                     ? <ImportsPage apiStatus={apiStatus} />
+                    : section.path === '/transactions'
+                      ? <TransactionsPage />
                     : <SectionPage section={section} apiStatus={apiStatus} />}
               />
             ))}
@@ -164,7 +166,8 @@ function AppLayout() {
 type ImportAccount = { id: string; label: string; accountType: string; ownershipType: 'household' | 'individual'; ownerUserId: string | null; ownerName: string | null }
 type ImportMember = { userId: string; displayName: string; email: string; role: 'owner' | 'member' }
 type ImportPreview = Omit<StatementPreview, 'currency'> & { currency: string }
-type ImportDraftRow = StatementPreview['rows'][number] & { include: boolean; amountText: string }
+type ImportCategorySuggestion = { categoryId: string; categoryName: string; score: number; matchedTransactions: number; matchKind: 'exact' | 'similar' }
+type ImportDraftRow = StatementPreview['rows'][number] & { include: boolean; amountText: string; categoryId: string | null; categorySuggestion: ImportCategorySuggestion | null }
 type SavedImport = { id: string; accountId: string; statementEndDate: string; currency: string; importedTransactionCount: number; createdAt: string; possibleDuplicateCount?: number; alreadyImported?: boolean }
 type ImportHistoryItem = SavedImport & { accountId: string; accountLabel: string }
 
@@ -204,6 +207,7 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
   const [household, setHousehold] = useState<HouseholdInfo | null>(null)
   const [accounts, setAccounts] = useState<ImportAccount[]>([])
   const [members, setMembers] = useState<ImportMember[]>([])
+  const [categories, setCategories] = useState<ReviewCategory[]>([])
   const [accountId, setAccountId] = useState('')
   const [fileName, setFileName] = useState('')
   const [fileHash, setFileHash] = useState('')
@@ -232,22 +236,26 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
         const householdData = await householdsResponse.json() as { households: HouseholdInfo[] }
         const current = householdData.households[0]
         if (!current) throw new Error('Create or join a household before importing transactions.')
-        const [accountsResponse, membersResponse, importsResponse] = await Promise.all([
+        const [accountsResponse, membersResponse, importsResponse, categoriesResponse] = await Promise.all([
           fetch(`/api/households/${current.id}/accounts`, { credentials: 'include' }),
           fetch(`/api/households/${current.id}/members`, { credentials: 'include' }),
           fetch(`/api/households/${current.id}/imports`, { credentials: 'include' }),
+          fetch(`/api/households/${current.id}/categories`, { credentials: 'include' }),
         ])
         if (!accountsResponse.ok) throw new Error(await responseError(accountsResponse, 'Household accounts could not be loaded.'))
         if (!membersResponse.ok) throw new Error(await responseError(membersResponse, 'Household members could not be loaded.'))
         if (!importsResponse.ok) throw new Error(await responseError(importsResponse, 'Imported statements could not be loaded.'))
+        if (!categoriesResponse.ok) throw new Error(await responseError(categoriesResponse, 'Household categories could not be loaded.'))
         const accountsData = await accountsResponse.json() as { accounts: ImportAccount[] }
         const membersData = await membersResponse.json() as { members: ImportMember[] }
         const importsData = await importsResponse.json() as { imports: ImportHistoryItem[] }
+        const categoriesData = await categoriesResponse.json() as { categories: ReviewCategory[] }
         if (!active) return
         setHousehold(current)
         setAccounts(accountsData.accounts)
         setMembers(membersData.members)
         setImportHistory(importsData.imports)
+        setCategories(categoriesData.categories)
         setOwnerUserId(current.role === 'owner' ? (membersData.members.find((item) => item.role === 'owner')?.userId ?? '') : (membersData.members.find((item) => item.userId)?.userId ?? ''))
         setAccountId(accountsData.accounts[0]?.id ?? '')
       } catch (error) {
@@ -297,14 +305,39 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
       const bytes = await nextFile.arrayBuffer()
       const digest = await sha256Hex(bytes.slice(0))
       const result = await parseStatementPdf(bytes)
+      const suggestionRows = result.rows
+        .map((row, index) => ({ row, index }))
+        .filter(({ row }) => row.description.trim().length > 0 && row.description.trim().length <= 500)
+      const categorySuggestions = new Map<number, ImportCategorySuggestion>()
+      if (household && suggestionRows.length) {
+        try {
+          const response = await fetch(`/api/households/${household.id}/transactions/category-suggestions`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ descriptions: suggestionRows.map(({ row }) => row.description) }),
+          })
+          if (response.ok) {
+            const data = await response.json() as { suggestions: (ImportCategorySuggestion | null)[] }
+            data.suggestions.forEach((suggestion, suggestionIndex) => {
+              const sourceIndex = suggestionRows[suggestionIndex]?.index
+              if (suggestion && sourceIndex !== undefined) categorySuggestions.set(sourceIndex, suggestion)
+            })
+          }
+        } catch {
+          // Statement preview and import remain available if suggestions are unavailable.
+        }
+      }
       setFileName(nextFile.name)
       setFileHash(digest)
       setPeriodEndDate(result.periodEndDate ?? '')
       setPreview({ ...result, currency: result.currency ?? household?.reportingCurrency ?? 'USD' })
-      setDraftRows(result.rows.map((row) => ({
+      setDraftRows(result.rows.map((row, index) => ({
         ...row,
         include: !row.issue && !row.repeatedInFile,
         amountText: inputAmount(row.amountMinor),
+        categoryId: categorySuggestions.get(index)?.categoryId ?? null,
+        categorySuggestion: categorySuggestions.get(index) ?? null,
       })))
       setImportIdempotencyKey(crypto.randomUUID())
       setPotentialDuplicateRowKeys([])
@@ -394,6 +427,7 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
             date: row.date,
             description: row.description.trim(),
             amountMinor: parseInputAmount(row.amountText),
+            categoryId: row.categoryId,
           })),
           confirmedDuplicateRowKeys,
         }),
@@ -519,14 +553,15 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
                 <span><strong>{preview.validCount}</strong> ready</span>
                 <span><strong>{preview.issueCount}</strong> to review</span>
                 <span><strong>{preview.repeatedCount}</strong> repeated in file</span>
+                <span><strong>{draftRows.filter((row) => row.categorySuggestion).length}</strong> category suggestions</span>
                 <span><strong>{preview.skippedCount}</strong> balance rows excluded</span>
                 <span><strong>{formatAmount(preview.signedTotalMinor, preview.currency)}</strong> signed total</span>
               </div>
               {preview.warnings.map((warning) => <p className="security-note" key={warning}>{warning}</p>)}
-              <p className="field-hint">Amounts retain the signs printed in the statement. Correct or exclude rows before importing. The PDF stays in this browser; only the selected transaction rows are saved.</p>
+              <p className="field-hint">Amounts retain the signs printed in the statement. Category suggestions compare descriptions with categorized transactions in this household only; they are editable and no AI service is used. Correct or exclude rows before importing. The PDF stays in this browser; only the selected transaction rows are saved.</p>
               <div className="table-scroll">
                 <table className="import-preview-table">
-                  <thead><tr><th>Include</th><th>PDF page</th><th>Date</th><th>Description</th><th>Amount</th><th>Review</th></tr></thead>
+                  <thead><tr><th>Include</th><th>PDF page</th><th>Date</th><th>Description</th><th>Amount</th><th>Category</th><th>Review</th></tr></thead>
                   <tbody>{draftRows.map((row) => {
                     const rowKey = importRowKey(row)
                     const possibleDuplicate = potentialDuplicateRowKeys.includes(rowKey)
@@ -552,8 +587,13 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
                       /></td>
                       <td>{row.page}</td>
                       <td><input aria-label={`Transaction date on page ${row.page}, row ${row.rowNumber}`} type="date" value={row.date ?? ''} onChange={(event) => updateDraftRow(rowKey, { date: event.target.value || null })} /></td>
-                      <td><input aria-label={`Description on page ${row.page}, row ${row.rowNumber}`} type="text" maxLength={500} value={row.description} onChange={(event) => updateDraftRow(rowKey, { description: event.target.value })} /></td>
+                      <td><input aria-label={`Description on page ${row.page}, row ${row.rowNumber}`} type="text" maxLength={500} value={row.description} onChange={(event) => updateDraftRow(rowKey, { description: event.target.value, categoryId: null, categorySuggestion: null })} /></td>
                       <td><input aria-label={`Amount on page ${row.page}, row ${row.rowNumber}`} type="text" inputMode="decimal" value={row.amountText} onChange={(event) => updateDraftRow(rowKey, { amountText: event.target.value })} /></td>
+                      <td><select aria-label={`Category for page ${row.page}, row ${row.rowNumber}`} value={row.categoryId ?? ''} onChange={(event) => updateDraftRow(rowKey, { categoryId: event.target.value || null })}>
+                        <option value="">Uncategorized</option>
+                        {categories.filter((category) => !category.archivedAt || category.id === row.categoryId).map((category) => <option key={category.id} value={category.id}>{category.name}{category.archivedAt ? ' · archived' : ''}</option>)}
+                      </select>
+                      {row.categorySuggestion && <small className="category-suggestion-hint">Suggested: {row.categorySuggestion.categoryName} · {row.categorySuggestion.matchKind === 'exact' ? 'exact description match' : 'similar description'} from {row.categorySuggestion.matchedTransactions} categorized transaction{row.categorySuggestion.matchedTransactions === 1 ? '' : 's'}.</small>}</td>
                       <td>{possibleDuplicate
                         ? <strong>Possible duplicate. Include only if it is a separate transaction.</strong>
                         : row.issue && !rowReady ? row.issue
@@ -620,6 +660,289 @@ function SectionPage({ section, apiStatus }: { section: Section; apiStatus: ApiS
 type HouseholdInfo = { id: string; name: string; role: 'owner' | 'member'; reportingCurrency: string; timezone: string }
 type HouseholdMember = { userId: string; displayName: string; email: string; role: 'owner' | 'member'; joinedAt: string }
 type HouseholdInvite = { id: string; invitedEmail: string; createdAt: string; expiresAt: string; status: 'pending' | 'accepted' | 'revoked' | 'expired' }
+type ReviewCategory = { id: string; name: string; categoryType: 'expense' | 'income' | 'transfer'; archivedAt: string | null }
+type ReviewTransaction = {
+  id: string; accountId: string; accountLabel: string; importBatchId: string; date: string; description: string
+  amountMinor: number; currency: string; categoryId: string | null; categoryName: string | null
+  categoryType: 'expense' | 'income' | 'transfer' | null; status: 'needs_review' | 'reviewed'
+  reviewNote: string | null; version: number; updatedByUserId: string | null; updatedByName: string | null; updatedAt: string
+}
+type SimilarUncategorizedTransaction = Pick<ReviewTransaction, 'id' | 'accountId' | 'accountLabel' | 'date' | 'description' | 'amountMinor' | 'currency' | 'version'> & {
+  score: number; matchKind: 'exact' | 'similar'; matchedTransactions: number
+}
+type SimilarMatchReview = { sourceTransactionId: string; categoryId: string; categoryName: string; candidates: SimilarUncategorizedTransaction[] }
+
+function TransactionsPage() {
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null)
+  const [accounts, setAccounts] = useState<ImportAccount[]>([])
+  const [categories, setCategories] = useState<ReviewCategory[]>([])
+  const [transactions, setTransactions] = useState<ReviewTransaction[]>([])
+  const [total, setTotal] = useState(0)
+  const [search, setSearch] = useState('')
+  const [month, setMonth] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [minimumAmount, setMinimumAmount] = useState('')
+  const [maximumAmount, setMaximumAmount] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [includeArchived, setIncludeArchived] = useState(false)
+  const [categoryName, setCategoryName] = useState('')
+  const [categoryType, setCategoryType] = useState<ReviewCategory['categoryType']>('expense')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState('')
+  const [similarMatches, setSimilarMatches] = useState<SimilarMatchReview | null>(null)
+  const [selectedSimilarIds, setSelectedSimilarIds] = useState<string[]>([])
+  const [similarLoadingId, setSimilarLoadingId] = useState('')
+  const [applyingSimilar, setApplyingSimilar] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
+      setMessage('')
+      try {
+        const householdResponse = await fetch('/api/me/households', { credentials: 'include' })
+        if (!householdResponse.ok) throw new Error(await responseError(householdResponse, 'Sign in with authenticator verification to review transactions.'))
+        const householdData = await householdResponse.json() as { households: HouseholdInfo[] }
+        const current = householdData.households[0]
+        if (!current) throw new Error('Create or join a household before reviewing transactions.')
+        const params = new URLSearchParams({ limit: '50', offset: String(offset) })
+        if (search.trim()) params.set('search', search.trim())
+        if (month) params.set('month', month)
+        if (accountFilter) params.set('accountId', accountFilter)
+        if (categoryFilter) params.set('categoryId', categoryFilter)
+        if (statusFilter) params.set('status', statusFilter)
+        if (minimumAmount) params.set('minAmount', minimumAmount)
+        if (maximumAmount) params.set('maxAmount', maximumAmount)
+        const [accountResponse, categoryResponse, transactionResponse] = await Promise.all([
+          fetch(`/api/households/${current.id}/accounts`, { credentials: 'include' }),
+          fetch(`/api/households/${current.id}/categories${includeArchived ? '?includeArchived=true' : ''}`, { credentials: 'include' }),
+          fetch(`/api/households/${current.id}/transactions?${params}`, { credentials: 'include' }),
+        ])
+        if (!accountResponse.ok) throw new Error(await responseError(accountResponse, 'Household accounts could not be loaded.'))
+        if (!categoryResponse.ok) throw new Error(await responseError(categoryResponse, 'Categories could not be loaded.'))
+        if (!transactionResponse.ok) throw new Error(await responseError(transactionResponse, 'Transactions could not be loaded.'))
+        const accountData = await accountResponse.json() as { accounts: ImportAccount[] }
+        const categoryData = await categoryResponse.json() as { categories: ReviewCategory[] }
+        const transactionData = await transactionResponse.json() as { transactions: ReviewTransaction[]; total: number }
+        if (!active) return
+        setHousehold(current)
+        setAccounts(accountData.accounts)
+        setCategories(categoryData.categories)
+        setTransactions(transactionData.transactions)
+        setTotal(transactionData.total)
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : 'Transactions could not be loaded.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [search, month, accountFilter, categoryFilter, statusFilter, minimumAmount, maximumAmount, offset, includeArchived, refreshKey])
+
+  async function createCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!household) return
+    setBusyId('category')
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/categories`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: categoryName, categoryType }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Category could not be created.'))
+      setCategoryName('')
+      setMessage('Category created.')
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Category could not be created.')
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function changeCategoryArchive(category: ReviewCategory) {
+    if (!household) return
+    setBusyId(category.id)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/categories/${category.id}`, {
+        method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived: !category.archivedAt }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Category could not be updated.'))
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Category could not be updated.')
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function saveTransaction(transaction: ReviewTransaction, form: HTMLFormElement) {
+    if (!household) return
+    const values = new FormData(form)
+    const categoryValue = String(values.get('categoryId') ?? '')
+    const categoryChanged = categoryValue !== (transaction.categoryId ?? '')
+    setBusyId(transaction.id)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/${transaction.id}`, {
+        method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          version: transaction.version,
+          date: values.get('date'),
+          description: values.get('description'),
+          categoryId: categoryValue || null,
+          status: values.get('status'),
+          reviewNote: String(values.get('reviewNote') ?? '').trim() || null,
+        }),
+      })
+      if (response.status === 409) throw new Error('This transaction was changed since you loaded it. Refresh the list before editing it again.')
+      if (!response.ok) throw new Error(await responseError(response, 'Transaction could not be saved.'))
+      setMessage('Transaction saved. Last edited details appear below the row.')
+      setRefreshKey((key) => key + 1)
+      if (categoryChanged && categoryValue) await findSimilarUncategorized(transaction.id)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Transaction could not be saved.')
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function findSimilarUncategorized(transactionId: string) {
+    if (!household) return
+    setSimilarLoadingId(transactionId)
+    setSimilarMatches(null)
+    setSelectedSimilarIds([])
+    setMessage('Looking for similar uncategorized transactions in this household…')
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/${transactionId}/similar-uncategorized`, {
+        method: 'POST', credentials: 'include',
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Similar uncategorized transactions could not be found.'))
+      const data = await response.json() as { category: { id: string; name: string }; candidates: SimilarUncategorizedTransaction[] }
+      if (!data.candidates.length) {
+        setMessage(`No strong, unambiguous uncategorized matches were found for ${data.category.name}.`)
+        return
+      }
+      setSimilarMatches({ sourceTransactionId: transactionId, categoryId: data.category.id, categoryName: data.category.name, candidates: data.candidates })
+      setMessage(`Found ${data.candidates.length} possible match${data.candidates.length === 1 ? '' : 'es'} for ${data.category.name}. Review and select the ones to categorize.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Similar uncategorized transactions could not be found.')
+    } finally {
+      setSimilarLoadingId('')
+    }
+  }
+
+  async function assignSelectedSimilar() {
+    if (!household || !similarMatches || !selectedSimilarIds.length) return
+    setApplyingSimilar(true)
+    setMessage('')
+    const selected = similarMatches.candidates.filter((candidate) => selectedSimilarIds.includes(candidate.id))
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/category-assignments`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceTransactionId: similarMatches.sourceTransactionId,
+          transactions: selected.map((candidate) => ({ id: candidate.id, version: candidate.version })),
+        }),
+      })
+      if (response.status === 409) throw new Error('Some suggestions changed or were already categorized. Refresh the list and find matches again.')
+      if (!response.ok) throw new Error(await responseError(response, 'Selected transactions could not be categorized.'))
+      setMessage(`${selected.length} transaction${selected.length === 1 ? '' : 's'} categorized as ${similarMatches.categoryName}.`)
+      setSimilarMatches(null)
+      setSelectedSimilarIds([])
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Selected transactions could not be categorized.')
+    } finally {
+      setApplyingSimilar(false)
+    }
+  }
+
+  return (
+    <section className="page-card transaction-page" aria-labelledby="page-title">
+      <p className="eyebrow">Shared household ledger</p>
+      <h1 id="page-title">Transactions</h1>
+      <p className="page-description">Review imported activity, assign household categories, and keep a shared note about anything that needs attention.</p>
+      {loading ? <p role="status">Loading household transactions…</p> : !household ? <p className="form-message" role="status">{message}</p> : <>
+        <section className="review-card" aria-labelledby="category-title">
+          <div className="review-section-heading"><div><h2 id="category-title">Custom categories</h2><p>Categories are shared across this household. Used categories can be archived without changing past transactions.</p></div></div>
+          <form className="category-create-form" onSubmit={(event) => void createCategory(event)}>
+            <label>Category name<input required maxLength={80} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></label>
+            <label>Type<select value={categoryType} onChange={(event) => setCategoryType(event.target.value as ReviewCategory['categoryType'])}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select></label>
+            <button className="primary-button" disabled={busyId === 'category'}>{busyId === 'category' ? 'Saving…' : 'Add category'}</button>
+          </form>
+          <div className="category-list">
+            {categories.map((category) => <span className={`category-chip${category.archivedAt ? ' category-chip--archived' : ''}`} key={category.id}>
+              <span>{category.name} · {category.categoryType}{category.archivedAt ? ' · archived' : ''}</span>
+              <button type="button" disabled={busyId === category.id} onClick={() => void changeCategoryArchive(category)}>{category.archivedAt ? 'Restore' : 'Archive'}</button>
+            </span>)}
+            {categories.length === 0 && <p className="section-note">No categories yet. Add one above to start categorizing.</p>}
+          </div>
+          <label className="checkbox-label"><input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} /> Show archived categories</label>
+        </section>
+
+        <section className="review-card" aria-labelledby="ledger-title">
+          <div className="review-section-heading"><div><h2 id="ledger-title">Ledger</h2><p>{total} matching transaction{total === 1 ? '' : 's'} · newest first</p></div></div>
+          <div className="transaction-filters">
+            <label>Search description<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0) }} placeholder="Search payee or details" /></label>
+            <label>Month<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setOffset(0) }} /></label>
+            <label>Account<select value={accountFilter} onChange={(event) => { setAccountFilter(event.target.value); setOffset(0) }}><option value="">All accounts</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select></label>
+            <label>Category<select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0) }}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.filter((item) => !item.archivedAt).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label>Review status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0) }}><option value="">All statuses</option><option value="needs_review">Needs review</option><option value="reviewed">Reviewed</option></select></label>
+            <label>Minimum amount<input type="number" step="0.01" value={minimumAmount} onChange={(event) => { setMinimumAmount(event.target.value); setOffset(0) }} /></label>
+            <label>Maximum amount<input type="number" step="0.01" value={maximumAmount} onChange={(event) => { setMaximumAmount(event.target.value); setOffset(0) }} /></label>
+          </div>
+          {similarMatches && <section className="similar-review-panel" aria-labelledby="similar-review-title">
+            <div className="review-section-heading"><div>
+              <h3 id="similar-review-title">Similar uncategorized transactions</h3>
+              <p>{similarMatches.candidates.length} strong, unambiguous match{similarMatches.candidates.length === 1 ? '' : 'es'} found for <strong>{similarMatches.categoryName}</strong>. Select only the transactions that belong in this category.</p>
+            </div></div>
+            <div className="similar-review-actions"><span>Select up to 100 at a time.</span><button type="button" onClick={() => setSelectedSimilarIds(similarMatches.candidates.slice(0, 100).map((candidate) => candidate.id))}>Select up to 100</button><button type="button" onClick={() => setSelectedSimilarIds([])}>Clear selection</button></div>
+            <div className="similar-candidate-list">{similarMatches.candidates.map((candidate) => <label className="similar-candidate" key={candidate.id}>
+              <input type="checkbox" checked={selectedSimilarIds.includes(candidate.id)} onChange={(event) => {
+                if (!event.target.checked) setSelectedSimilarIds((current) => current.filter((id) => id !== candidate.id))
+                else if (selectedSimilarIds.length >= 100) setMessage('Apply up to 100 transactions at a time.')
+                else setSelectedSimilarIds((current) => [...current, candidate.id])
+              }} />
+              <span><strong>{candidate.description}</strong><small>{candidate.accountLabel} · {candidate.date} · {new Intl.NumberFormat(undefined, { style: 'currency', currency: candidate.currency }).format(candidate.amountMinor / 100)}</small><small>{candidate.matchKind === 'exact' ? 'Exact description match' : 'Similar description'} · {candidate.matchedTransactions} categorized historical match{candidate.matchedTransactions === 1 ? '' : 'es'}</small></span>
+            </label>)}</div>
+            <div className="transaction-edit-footer"><span>{selectedSimilarIds.length} selected</span><button className="primary-button" type="button" disabled={!selectedSimilarIds.length || applyingSimilar} onClick={() => void assignSelectedSimilar()}>{applyingSimilar ? 'Applying…' : `Assign selected to ${similarMatches.categoryName}`}</button></div>
+          </section>}
+          {transactions.length === 0 ? <p className="empty-ledger">No transactions match these filters. Import a statement or adjust the filters.</p> : (
+            <div className="transaction-list">
+              {transactions.map((transaction) => <form className="transaction-edit-card" key={`${transaction.id}-${transaction.version}`} onSubmit={(event) => { event.preventDefault(); void saveTransaction(transaction, event.currentTarget) }}>
+                <div className="transaction-summary">
+                  <strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: transaction.currency }).format(transaction.amountMinor / 100)}</strong>
+                  <span>{transaction.accountLabel} · {transaction.date} · Imported from statement</span>
+                </div>
+                <div className="transaction-edit-grid">
+                  <label>Date<input name="date" type="date" required defaultValue={transaction.date} /></label>
+                  <label className="transaction-description-field">Description<input name="description" type="text" required maxLength={500} defaultValue={transaction.description} /></label>
+                  <label>Category<select name="categoryId" defaultValue={transaction.categoryId ?? ''}><option value="">Uncategorized</option>{categories.filter((item) => !item.archivedAt || item.id === transaction.categoryId).map((item) => <option key={item.id} value={item.id}>{item.name}{item.archivedAt ? ' · archived' : ''}</option>)}</select></label>
+                  <label>Status<select name="status" defaultValue={transaction.status}><option value="needs_review">Needs review</option><option value="reviewed">Reviewed</option></select></label>
+                  <label className="transaction-note-field">Shared review note<textarea name="reviewNote" maxLength={1000} rows={2} defaultValue={transaction.reviewNote ?? ''} /></label>
+                </div>
+                <div className="transaction-edit-footer">
+                  <span>{transaction.updatedByName ? `Last edited by ${transaction.updatedByName} · ${new Date(transaction.updatedAt).toLocaleString()}` : 'Not edited yet'}</span>
+                  <span className="transaction-row-actions">{transaction.categoryId && <button type="button" disabled={similarLoadingId === transaction.id} onClick={() => void findSimilarUncategorized(transaction.id)}>{similarLoadingId === transaction.id ? 'Finding matches…' : 'Find similar uncategorized'}</button>}<button className="primary-button" type="submit" disabled={busyId === transaction.id}>{busyId === transaction.id ? 'Saving…' : 'Save review'}</button></span>
+                </div>
+              </form>)}
+            </div>
+          )}
+          {total > 50 && <div className="ledger-pagination"><span>Showing {offset + 1}–{Math.min(offset + 50, total)} of {total}</span><div><button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button><button type="button" disabled={offset + 50 >= total} onClick={() => setOffset(offset + 50)}>Next</button></div></div>}
+        </section>
+      </>}
+      {message && household && <p className="form-message" role="status">{message}</p>}
+    </section>
+  )
+}
 
 function HouseholdSettingsPage() {
   const [household, setHousehold] = useState<HouseholdInfo | null>(null)

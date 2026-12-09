@@ -22,6 +22,7 @@ type ImportTransaction = {
   date: string
   description: string
   amountMinor: number
+  categoryId: string | null
 }
 
 type RequestRow = RowDataPacket & { normalizedFingerprint: string }
@@ -101,15 +102,17 @@ function parseRows(value: unknown): ImportTransaction[] | null {
     const date = row.date
     const description = typeof row.description === 'string' ? row.description.trim() : ''
     const amountMinor = row.amountMinor
+    const categoryId = row.categoryId === undefined || row.categoryId === null ? null : row.categoryId
     if (!Number.isSafeInteger(page) || Number(page) < 1 || Number(page) > 30
       || !Number.isSafeInteger(rowNumber) || Number(rowNumber) < 1 || Number(rowNumber) > 10000
       || !validDate(date) || !description || description.length > 500
       || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(description)
       || !Number.isSafeInteger(amountMinor) || Math.abs(Number(amountMinor)) > 9_000_000_000_000) return null
+    if (categoryId !== null && (typeof categoryId !== 'string' || !uuidPattern.test(categoryId))) return null
     const sourceRowKey = `p${page}-r${rowNumber}`
     if (keys.has(sourceRowKey)) return null
     keys.add(sourceRowKey)
-    rows.push({ sourceRowKey, page: Number(page), rowNumber: Number(rowNumber), date, description, amountMinor: Number(amountMinor) })
+    rows.push({ sourceRowKey, page: Number(page), rowNumber: Number(rowNumber), date, description, amountMinor: Number(amountMinor), categoryId })
   }
   return rows
 }
@@ -219,6 +222,20 @@ router.post('/', async (request, response) => {
       })
     }
 
+    const selectedCategoryIds = [...new Set(rows.map((row) => row.categoryId).filter((id): id is string => Boolean(id)))]
+    if (selectedCategoryIds.length) {
+      const categoryPlaceholders = selectedCategoryIds.map(() => '?').join(',')
+      const [categories] = await connection.execute<(RowDataPacket & { id: string })[]>(
+        `SELECT id FROM household_categories
+         WHERE household_id = ? AND archived_at IS NULL AND id IN (${categoryPlaceholders})`,
+        [householdId, ...selectedCategoryIds],
+      )
+      if (categories.length !== selectedCategoryIds.length) {
+        await connection.rollback()
+        return response.status(400).json({ error: 'Choose active categories from this household before importing' })
+      }
+    }
+
     const fingerprints = rows.map((row) => normalizedFingerprint(row))
     const uniqueFingerprints = [...new Set(fingerprints)]
     const placeholders = uniqueFingerprints.map(() => '?').join(',')
@@ -257,18 +274,18 @@ router.post('/', async (request, response) => {
     )
     for (let start = 0; start < rows.length; start += 200) {
       const chunk = rows.slice(start, start + 200)
-      const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')
-      const parameters: Array<string | number> = []
+      const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')
+      const parameters: Array<string | number | null> = []
       chunk.forEach((row, offset) => {
         parameters.push(randomUUID(), householdId, accountId, batchId, row.sourceRowKey,
           row.page, row.rowNumber, row.date, row.description, row.amountMinor,
-          currency, fingerprints[start + offset])
+          row.categoryId, currency, fingerprints[start + offset])
       })
       await connection.execute(
         `INSERT INTO household_transactions
            (id, household_id, account_id, import_batch_id, source_row_key, source_page,
-            source_row_number, transaction_date, description, signed_amount_minor, currency,
-            normalized_fingerprint)
+            source_row_number, transaction_date, description, signed_amount_minor, category_id,
+            currency, normalized_fingerprint)
          VALUES ${values}`,
         parameters,
       )

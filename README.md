@@ -1,6 +1,6 @@
 # HomeFinance
 
-For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. With Brevo configured, verification links and household invitations are emailed; without it during local development, verification links appear in the backend terminal and invitation links can be copied as a fallback. Apply migrations `0004_invitation_reservations.sql` and `0005_statement_imports.sql` before using invitations and saved statement imports. Production requires Brevo sender verification and private API-key configuration. Member removal remains pending.
+For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. With Brevo configured, verification links and household invitations are emailed; without it during local development, verification links appear in the backend terminal and invitation links can be copied as a fallback. Apply migrations `0004_invitation_reservations.sql`, `0005_statement_imports.sql`, and `0006_transaction_review.sql` before using invitations, saved statement imports, and the transaction review page. Production requires Brevo sender verification and private API-key configuration. Member removal remains pending.
 
 HomeFinance is a private household finance app for monthly transaction review. Product scope and tracked work are documented in [PRD.md](PRD.md) and [USER_STORIES.md](USER_STORIES.md).
 
@@ -43,4 +43,4 @@ npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. The import preview parses PDF files in the browser and does not upload the original statement. After review, selected transaction rows are saved to the household database. Apply migrations 0001 through 0005 and run `npm run db:check` before importing. The health endpoint does not query financial data.
+Open the local address printed by Vite. The import preview parses PDF files in the browser and does not upload the original statement. Category suggestions compare descriptions against previously categorized transactions in the same household; the choices remain editable and no external AI service is involved. When a category is assigned, you can review and individually or batch approve strong matches among existing uncategorized transactions. After review, selected transaction rows and chosen categories are saved to the household database. Apply migrations 0001 through 0006 and run `npm run db:check` before importing or reviewing transactions. The health endpoint does not query financial data.
