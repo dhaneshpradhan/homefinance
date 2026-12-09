@@ -31,7 +31,8 @@ The household currently has to visit multiple financial institutions, gather tra
 - Daily expense entry, daily alerts, or daily budget projections.
 - Plaid or any other automatic bank connection.
 - Bank login credential collection or payment initiation.
-- PDF statement parsing. CSV is the first supported format; PDF layouts may be evaluated later.
+- Promotional or marketing email. Transactional account verification and household invitation messages are in scope.
+- OCR for scanned/image-only statements and support for every bank's PDF layout.
 - Investment tracking, bill payment, tax preparation, credit scoring, or financial advice.
 - Offline transaction access or offline editing.
 - Multiple currencies in one household budget.
@@ -65,9 +66,9 @@ The exact first-owner setup gate, authenticator-secret protection, session setti
 
 1. A member signs in at `finance.dhanesh.org` with their password and authenticator code.
 2. They select a month and household account label, such as Checking or Visa.
-3. They upload a CSV export from the institution. HomeFinance does not ask for bank credentials.
-4. The app previews the file, detected columns, transaction dates, amounts, duplicates, and parsing issues.
-5. The member confirms column mapping and imports the reviewed rows.
+3. They select a household account label and choose a supported, text-based PDF statement. HomeFinance does not ask for bank credentials.
+4. The browser extracts transaction rows locally and previews dates, descriptions, amounts, repeated rows, and parsing issues; the original PDF is not sent to the server.
+5. The member reviews the extracted rows and confirms them before import.
 6. Household members categorize transactions, split mixed purchases, match transfers, link refunds, and leave shared notes.
 7. The monthly overview shows categorized spending compared with budget, along with uncategorized and review-needed items.
 8. A member marks the review complete and downloads the Excel workbook.
@@ -80,7 +81,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 
 - **FR-01 (P0):** Each person has an individual login; household members do not share credentials.
 - **FR-02 (P0):** The app supports controlled first-owner account creation and household setup.
-- **FR-03 (P0):** The owner can invite multiple people using individual expiring, single-use invitations. The product imposes no fixed member-count cap; the owner controls household membership, subject to reasonable platform abuse protections.
+- **FR-03 (P0):** The owner can send an expiring, single-use household invitation by email and resend or revoke it. If delivery fails, the owner can copy the one-time link as a fallback. The product imposes no fixed member-count cap; the owner controls household membership, subject to reasonable platform abuse protections.
 - **FR-04 (P0):** Sign-in requires a password and authenticator-app code after MFA enrollment.
 - **FR-05 (P0):** The server checks household membership on every read and write of household data. Every current household member shares the household finance data.
 - **FR-06 (P0):** A user outside the household, a logged-out visitor, or a guessed record URL cannot access household data.
@@ -88,12 +89,12 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 
 ### Monthly imports
 
-- **FR-08 (P0):** A member can upload a CSV file and associate it with a month and household account label.
-- **FR-09 (P0):** The app previews parsed rows and column mapping before committing transactions.
+- **FR-08 (P0):** A member can select a supported text-based PDF statement and associate it with a household account label.
+- **FR-09 (P0):** The app extracts and previews transaction rows in the browser before committing transactions; supported layouts are identified and unsupported layouts are rejected for review.
 - **FR-10 (P0):** The app validates dates and amounts, reports malformed rows, and never silently drops data.
 - **FR-11 (P0):** Re-imports are detected; likely duplicate rows are flagged for review rather than silently counted twice.
-- **FR-12 (P0):** The original file is stored temporarily for processing and deleted after successful import by default. Retention behavior and size limits are set during implementation.
-- **FR-13 (P1):** The app can remember a confirmed column mapping for later exports from the same account or institution.
+- **FR-12 (P0):** The original PDF is parsed in the browser and is never uploaded to or retained by the server. The browser releases the file after parsing or cancellation; size and page limits are enforced before parsing.
+- **FR-13 (P1):** The app can remember supported statement parsing preferences for later imports from the same account or institution.
 
 ### Transaction review and categories
 
@@ -124,7 +125,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - A transaction split creates multiple allocations, not multiple copies of the transaction.
 - Exclude confirmed transfer pairs and credit-card payments from spending and income totals.
 - Net linked refunds against the original category and show unmatched refunds for review.
-- Use the transaction date from the CSV unless the user corrects it; use household timezone for month boundaries and display.
+- Use the transaction date extracted from the PDF unless the user corrects it; use household timezone for month boundaries and display.
 - Keep a shared audit trail for imports, edits, review completion, invitation changes, and authentication security events without logging full statement contents or passwords.
 
 ## 9. Privacy and security requirements
@@ -136,7 +137,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - Authorize each operation server-side using verified household membership. UI hiding is not an access control.
 - Use database constraints and household-scoped queries to reduce cross-household reference and access errors.
 - Give the app a least-privilege database account; keep database credentials and encryption keys out of GitHub and frontend bundles.
-- Validate file type, size, and content; store uploads outside public web paths; randomize stored names; delete files per the retention rule; safely render imported text.
+- Validate PDF type, size, page count, and content; process the original statement locally in the browser and do not transmit or retain it; safely render extracted text.
 - Prevent formula injection in Excel exports by escaping user-supplied strings that spreadsheet software could interpret as formulas.
 - Apply no-store caching to sensitive responses and avoid transaction descriptions in logs and analytics.
 - Confirm Hostinger’s exact database and backup at-rest encryption coverage for the selected plan. Use HTTPS in transit independently of at-rest protection.
@@ -161,23 +162,23 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - Source control: GitHub repository. Secrets are configured in deployment settings, never committed.
 - Hosting target: Hostinger Premium; use `finance.dhanesh.org`, leaving the existing WordPress site at `dhanesh.org`.
 - Confirm in the Hostinger account that the selected deployment model supports the needed Node.js app behavior, environment settings, upload limits, HTTPS for the subdomain, database size/connections, and scheduled backup/recovery needs.
-- Do not deploy or connect banks as part of the requirements phase. This app uses manually uploaded CSVs only.
+- Do not deploy or connect banks as part of the requirements phase. This app uses manually selected PDF statements only.
 
 ## 12. Success measures
 
 - All household members can independently sign in with MFA and see the same shared monthly review.
 - No unauthenticated or non-member request can retrieve transaction, budget, import, or report data.
-- A supported CSV can be previewed and imported with row counts and amounts reconcilable to the source.
+- A supported text-based PDF can be previewed and imported with row counts and amounts reconcilable to the source.
 - Duplicate handling and financial classifications prevent double-counting transfers, card payments, refunds, and split transactions.
 - Budget totals and Excel report totals reconcile with the transaction allocations for a selected month.
-- Original upload files are removed according to the configured retention rule.
+- Original PDFs are processed in the browser and are never transmitted to or retained by HomeFinance.
 - Household members can complete a month review without maintaining a separate shared spreadsheet for the same workflow.
 
 ## 13. Implementation phases and demonstrable deliverables
 
 1. **Product and architecture baseline** — reviewed requirements and architecture aligned with Hostinger, GitHub, and the chosen stack.
 2. **Private account and household foundation** — working owner onboarding, multiple member invitations, MFA sign-in, and household-only access demonstrated with test accounts.
-3. **CSV import** — sample CSV upload, preview, mapping, validation, and import demonstrated end to end.
+3. **PDF statement import** — supported PDF samples are parsed locally, previewed, reconciled, and imported end to end.
 4. **Transaction review** — categorized transactions, splits, transfer/refund treatment, and review notes demonstrated on sample data.
 5. **Shared budget and monthly dashboard** — category budgets, actuals, variance, and review status demonstrated for a month.
 6. **Excel report** — downloadable workbook whose totals reconcile with the app demonstrated for a completed month.
@@ -187,7 +188,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 
 - A household may have multiple users. The owner decides how many invitations to send; there is no fixed product-level member cap. The data model and authorization must support this.
 - The household uses one reporting currency in the initial release.
-- CSV is the supported first import format; statement/PDF parsing is deferred.
+- Text-based PDF statements are the supported first import format. The initial parser supports the sample statement layouts provided during implementation; scanned PDFs and unrecognized layouts are deferred until separately supported.
 - Imported data may omit pending transactions or differ among institutions; the app shows source coverage and errors rather than claiming a complete bank view.
 - Hostinger Premium is the preferred initial hosting target, subject to verifying app runtime and database constraints.
 - The owner bootstrap mechanism, exact MFA library, session duration, rate limits, file limits, at-rest encryption coverage, backup cadence, and recovery process are implementation decisions that must be documented and verified before real financial data is used.

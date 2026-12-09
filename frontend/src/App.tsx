@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
+import type { StatementPreview } from './imports/pdf'
 import './App.css'
 
 type ApiStatus = 'checking' | 'connected' | 'unavailable'
@@ -22,7 +23,7 @@ const sections: Section[] = [
     path: '/imports',
     label: 'Imports',
     title: 'Transaction imports',
-    description: 'Upload a monthly CSV export from a bank or card and review it before importing.',
+    description: 'Select a bank or card PDF statement and review extracted transactions before importing.',
   },
   {
     path: '/transactions',
@@ -142,7 +143,11 @@ function AppLayout() {
               <Route
                 key={section.path}
                 path={section.path}
-                element={section.path === '/household' ? <HouseholdSettingsPage /> : <SectionPage section={section} apiStatus={apiStatus} />}
+                element={section.path === '/household'
+                  ? <HouseholdSettingsPage />
+                  : section.path === '/imports'
+                    ? <ImportsPage apiStatus={apiStatus} />
+                    : <SectionPage section={section} apiStatus={apiStatus} />}
               />
             ))}
             <Route path="/" element={<Navigate to="/overview" replace />} />
@@ -153,6 +158,444 @@ function AppLayout() {
 
       <footer className="app-footer">HomeFinance · Local development</footer>
     </div>
+  )
+}
+
+type ImportAccount = { id: string; label: string; accountType: string; ownershipType: 'household' | 'individual'; ownerUserId: string | null; ownerName: string | null }
+type ImportMember = { userId: string; displayName: string; email: string; role: 'owner' | 'member' }
+type ImportPreview = Omit<StatementPreview, 'currency'> & { currency: string }
+type ImportDraftRow = StatementPreview['rows'][number] & { include: boolean; amountText: string }
+type SavedImport = { id: string; accountId: string; statementEndDate: string; currency: string; importedTransactionCount: number; createdAt: string; possibleDuplicateCount?: number; alreadyImported?: boolean }
+type ImportHistoryItem = SavedImport & { accountId: string; accountLabel: string }
+
+function inputAmount(amountMinor: number | null): string {
+  if (amountMinor === null) return ''
+  const absolute = Math.abs(amountMinor)
+  return `${amountMinor < 0 ? '-' : ''}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
+}
+
+function parseInputAmount(value: string): number | null {
+  const normalized = value.trim().replace(/,/g, '')
+  const match = /^(-?)(\d+)(?:\.(\d{0,2}))?$/.exec(normalized)
+  if (!match) return null
+  const minor = BigInt(match[2]) * 100n + BigInt((match[3] ?? '').padEnd(2, '0') || '0')
+  const signed = match[1] ? -minor : minor
+  const number = Number(signed)
+  return Number.isSafeInteger(number) ? number : null
+}
+
+function importRowKey(row: Pick<StatementPreview['rows'][number], 'page' | 'rowNumber'>): string {
+  return `p${row.page}-r${row.rowNumber}`
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null)
+  const [accounts, setAccounts] = useState<ImportAccount[]>([])
+  const [members, setMembers] = useState<ImportMember[]>([])
+  const [accountId, setAccountId] = useState('')
+  const [fileName, setFileName] = useState('')
+  const [fileHash, setFileHash] = useState('')
+  const [preview, setPreview] = useState<ImportPreview | null>(null)
+  const [draftRows, setDraftRows] = useState<ImportDraftRow[]>([])
+  const [importIdempotencyKey, setImportIdempotencyKey] = useState(() => crypto.randomUUID())
+  const [potentialDuplicateRowKeys, setPotentialDuplicateRowKeys] = useState<string[]>([])
+  const [confirmedDuplicateRowKeys, setConfirmedDuplicateRowKeys] = useState<string[]>([])
+  const [savedImport, setSavedImport] = useState<SavedImport | null>(null)
+  const [importHistory, setImportHistory] = useState<ImportHistoryItem[]>([])
+  const [periodEndDate, setPeriodEndDate] = useState('')
+  const [label, setLabel] = useState('')
+  const [accountType, setAccountType] = useState('checking')
+  const [ownershipType, setOwnershipType] = useState<'household' | 'individual'>('household')
+  const [ownerUserId, setOwnerUserId] = useState('')
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const householdsResponse = await fetch('/api/me/households', { credentials: 'include' })
+        if (!householdsResponse.ok) throw new Error(await responseError(householdsResponse, 'Sign in with your authenticator before importing a statement.'))
+        const householdData = await householdsResponse.json() as { households: HouseholdInfo[] }
+        const current = householdData.households[0]
+        if (!current) throw new Error('Create or join a household before importing transactions.')
+        const [accountsResponse, membersResponse, importsResponse] = await Promise.all([
+          fetch(`/api/households/${current.id}/accounts`, { credentials: 'include' }),
+          fetch(`/api/households/${current.id}/members`, { credentials: 'include' }),
+          fetch(`/api/households/${current.id}/imports`, { credentials: 'include' }),
+        ])
+        if (!accountsResponse.ok) throw new Error(await responseError(accountsResponse, 'Household accounts could not be loaded.'))
+        if (!membersResponse.ok) throw new Error(await responseError(membersResponse, 'Household members could not be loaded.'))
+        if (!importsResponse.ok) throw new Error(await responseError(importsResponse, 'Imported statements could not be loaded.'))
+        const accountsData = await accountsResponse.json() as { accounts: ImportAccount[] }
+        const membersData = await membersResponse.json() as { members: ImportMember[] }
+        const importsData = await importsResponse.json() as { imports: ImportHistoryItem[] }
+        if (!active) return
+        setHousehold(current)
+        setAccounts(accountsData.accounts)
+        setMembers(membersData.members)
+        setImportHistory(importsData.imports)
+        setOwnerUserId(current.role === 'owner' ? (membersData.members.find((item) => item.role === 'owner')?.userId ?? '') : (membersData.members.find((item) => item.userId)?.userId ?? ''))
+        setAccountId(accountsData.accounts[0]?.id ?? '')
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : 'Imports could not be opened.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [])
+
+  async function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!household) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/accounts`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label, accountType, ownershipType, ownerUserId: ownershipType === 'individual' ? ownerUserId : null }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Account label could not be created.'))
+      const data = await response.json() as { account: ImportAccount }
+      setAccounts((current) => [...current, data.account].sort((a, b) => a.label.localeCompare(b.label)))
+      setAccountId(data.account.id)
+      setLabel('')
+      setMessage('Account label created.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Account label could not be created.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function requestPreview(nextFile: File) {
+    if (nextFile.size > 10 * 1024 * 1024) {
+      setMessage('Choose a PDF statement smaller than 10 MB.')
+      return
+    }
+    setBusy(true)
+    setMessage('')
+    try {
+      const { parseStatementPdf } = await import('./imports/pdf')
+      const bytes = await nextFile.arrayBuffer()
+      const digest = await sha256Hex(bytes.slice(0))
+      const result = await parseStatementPdf(bytes)
+      setFileName(nextFile.name)
+      setFileHash(digest)
+      setPeriodEndDate(result.periodEndDate ?? '')
+      setPreview({ ...result, currency: result.currency ?? household?.reportingCurrency ?? 'USD' })
+      setDraftRows(result.rows.map((row) => ({
+        ...row,
+        include: !row.issue && !row.repeatedInFile,
+        amountText: inputAmount(row.amountMinor),
+      })))
+      setImportIdempotencyKey(crypto.randomUUID())
+      setPotentialDuplicateRowKeys([])
+      setConfirmedDuplicateRowKeys([])
+      setSavedImport(null)
+    } catch (error) {
+      setPreview(null)
+      setFileHash('')
+      setMessage(error instanceof Error ? error.message : 'The PDF could not be previewed.')
+    } finally {
+      const input = document.getElementById('statement-pdf') as HTMLInputElement | null
+      if (input) input.value = ''
+      setBusy(false)
+    }
+  }
+
+  function chooseFile(nextFile: File | null) {
+    setFileName(nextFile?.name ?? '')
+    setFileHash('')
+    setPreview(null)
+    setDraftRows([])
+    setPeriodEndDate('')
+    setMessage('')
+    setImportIdempotencyKey(crypto.randomUUID())
+    setPotentialDuplicateRowKeys([])
+    setConfirmedDuplicateRowKeys([])
+    setSavedImport(null)
+    if (nextFile) void requestPreview(nextFile)
+  }
+
+  function formatAmount(amountMinor: number | null, currency: string) {
+    if (amountMinor === null) return '—'
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amountMinor / 100)
+  }
+
+  function updateDraftRow(rowKey: string, patch: Partial<ImportDraftRow>) {
+    setDraftRows((current) => current.map((row) => importRowKey(row) === rowKey ? { ...row, ...patch } : row))
+    setImportIdempotencyKey(crypto.randomUUID())
+    setPotentialDuplicateRowKeys([])
+    setConfirmedDuplicateRowKeys([])
+    setSavedImport(null)
+  }
+
+  async function loadSavedImport(batchId: string): Promise<SavedImport | null> {
+    if (!household) return null
+    const response = await fetch(`/api/households/${household.id}/imports/${batchId}`, { credentials: 'include' })
+    if (!response.ok) return null
+    const data = await response.json() as { batch: SavedImport }
+    setSavedImport({ ...data.batch, alreadyImported: true })
+    return data.batch
+  }
+
+  async function importStatement() {
+    if (!household || !fileHash || !preview || !accountId) return
+    const selectedRows = draftRows.filter((row) => row.include)
+    if (!periodEndDate || !isIsoDate(periodEndDate)) {
+      setMessage('Enter a valid statement end date before importing.')
+      return
+    }
+    const malformedRow = selectedRows.find((row) => !isIsoDate(row.date ?? '')
+      || !row.description.trim() || row.description.trim().length > 500
+      || parseInputAmount(row.amountText) === null)
+    if (malformedRow) {
+      setMessage('Correct or exclude every selected row before importing.')
+      return
+    }
+    if (!selectedRows.length) {
+      setMessage('Select at least one transaction to import.')
+      return
+    }
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/imports`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountId,
+          idempotencyKey: importIdempotencyKey,
+          sourceFileSha256: fileHash,
+          statementEndDate: periodEndDate,
+          currency: preview.currency,
+          rows: selectedRows.map((row) => ({
+            page: row.page,
+            rowNumber: row.rowNumber,
+            date: row.date,
+            description: row.description.trim(),
+            amountMinor: parseInputAmount(row.amountText),
+          })),
+          confirmedDuplicateRowKeys,
+        }),
+      })
+      const data = await response.json().catch(() => null) as {
+        error?: string
+        code?: string
+        duplicateRowKeys?: string[]
+        batch?: SavedImport
+        alreadyImported?: boolean
+        batchId?: string
+        possibleDuplicateCount?: number
+      } | null
+      if (response.status === 409 && data?.code === 'possible_duplicates') {
+        const duplicateKeys = data.duplicateRowKeys ?? []
+        setPotentialDuplicateRowKeys(duplicateKeys)
+        setConfirmedDuplicateRowKeys([])
+        setDraftRows((current) => current.map((row) => duplicateKeys.includes(importRowKey(row)) ? { ...row, include: false } : row))
+        setMessage('Possible duplicates were found. Review the marked rows; include a row only if it is a separate transaction.')
+        return
+      }
+      if (response.status === 409 && data?.code === 'statement_already_imported' && data.batchId) {
+        const existing = await loadSavedImport(data.batchId)
+        setMessage(existing
+          ? `This exact statement was already imported on ${new Date(existing.createdAt).toLocaleString()}.`
+          : 'This exact statement has already been imported for this account.')
+        return
+      }
+      if (!response.ok || !data?.batch) throw new Error(data?.error ?? 'The statement could not be imported.')
+      const result = { ...data.batch, possibleDuplicateCount: data.possibleDuplicateCount, alreadyImported: data.alreadyImported }
+      setSavedImport(result)
+      const importedAccount = accounts.find((account) => account.id === result.accountId)
+      setImportHistory((current) => [{ ...result, accountLabel: importedAccount?.label ?? 'Household account' }, ...current.filter((item) => item.id !== result.id)])
+      setMessage(result.alreadyImported
+        ? 'This import was already saved. No duplicate transactions were added.'
+        : `${result.importedTransactionCount} transactions were saved to this household.`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'The statement could not be imported. You can retry safely.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selectedRows = draftRows.filter((row) => row.include)
+  const canImport = Boolean(fileHash && preview && accountId && periodEndDate && selectedRows.length
+    && selectedRows.every((row) => isIsoDate(row.date ?? '')
+      && row.description.trim().length > 0 && row.description.trim().length <= 500
+      && parseInputAmount(row.amountText) !== null))
+
+  return (
+    <section className="page-card imports-page" aria-labelledby="imports-title">
+      <p className="eyebrow">Monthly household review</p>
+      <h1 id="imports-title">Transaction imports</h1>
+      <p className="page-description">Choose a household account and preview a supported PDF statement. The PDF is read in this browser and is not uploaded to HomeFinance.</p>
+      <ApiIndicator status={apiStatus} />
+      {loading ? <p role="status">Loading household accounts…</p> : (
+        <>
+          {accounts.length ? (
+            <label className="import-account-select">Household account
+              <select value={accountId} onChange={(event) => {
+                setAccountId(event.target.value)
+                setPreview(null)
+                setDraftRows([])
+                setSavedImport(null)
+                setPotentialDuplicateRowKeys([])
+                setConfirmedDuplicateRowKeys([])
+                setImportIdempotencyKey(crypto.randomUUID())
+              }}>
+                {accounts.map((account) => <option key={account.id} value={account.id}>{account.label}{account.ownershipType === 'individual' && account.ownerName ? ` · ${account.ownerName}` : ''}</option>)}
+              </select>
+            </label>
+          ) : <p className="security-note">Create an account label below before previewing a statement.</p>}
+
+          <details className="account-create-panel">
+            <summary>{accounts.length ? 'Add an account label' : 'Create an account label'}</summary>
+            <form className="auth-form account-create-form" onSubmit={(event) => void createAccount(event)}>
+              <label htmlFor="import-account-label">Account label</label>
+              <input id="import-account-label" required maxLength={100} placeholder="Checking or Visa" value={label} onChange={(event) => setLabel(event.target.value)} />
+              <label htmlFor="import-account-type">Account type</label>
+              <select id="import-account-type" value={accountType} onChange={(event) => setAccountType(event.target.value)}>
+                <option value="checking">Checking</option><option value="credit_card">Credit card</option><option value="savings">Savings</option><option value="mortgage">Mortgage</option><option value="loan">Loan</option><option value="other">Other</option>
+              </select>
+              <label htmlFor="import-account-ownership">Ownership</label>
+              <select id="import-account-ownership" value={ownershipType} onChange={(event) => setOwnershipType(event.target.value as 'household' | 'individual')}>
+                <option value="household">Household or joint</option><option value="individual">Individual member</option>
+              </select>
+              {ownershipType === 'individual' && <>
+                <label htmlFor="import-account-owner">Account owner</label>
+                <select id="import-account-owner" required value={ownerUserId} onChange={(event) => setOwnerUserId(event.target.value)}>
+                  {members.map((member) => <option key={member.userId} value={member.userId}>{member.displayName} ({member.email})</option>)}
+                </select>
+              </>}
+              <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save account label'}</button>
+            </form>
+          </details>
+
+          <div className="import-upload-panel">
+            <label htmlFor="statement-pdf">PDF statement</label>
+            <input id="statement-pdf" type="file" accept=".pdf,application/pdf" onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
+            <p className="field-hint">Text-based PDF only, up to 10 MB and 30 pages. Scanned image statements are not supported yet.</p>
+            {fileName && <p className="import-file-name">Selected for local preview: <strong>{fileName}</strong></p>}
+            {fileName && <button className="text-button" type="button" disabled={busy} onClick={() => {
+              chooseFile(null)
+              const input = document.getElementById('statement-pdf') as HTMLInputElement | null
+              if (input) input.value = ''
+            }}>Clear selected statement</button>}
+          </div>
+
+          {preview && !preview.periodEndDate && (
+            <div className="import-preview-section period-end-prompt">
+              <label htmlFor="statement-end-date">Statement end date</label>
+              <input id="statement-end-date" type="date" value={periodEndDate} onChange={(event) => setPeriodEndDate(event.target.value)} />
+              <p className="field-hint">The PDF did not include a clear statement period. Enter its end date, then correct any missing transaction dates in the table below.</p>
+            </div>
+          )}
+
+          {preview && (
+            <div className="import-preview-section">
+              <h2>Extracted transaction preview</h2>
+              {preview.periodEndDate && <p className="section-note">Statement period ending {preview.periodEndDate}. The account currency is {preview.currency}.</p>}
+              <div className="import-summary" aria-label="Preview summary">
+                <span><strong>{preview.rowCount}</strong> rows</span>
+                <span><strong>{preview.validCount}</strong> ready</span>
+                <span><strong>{preview.issueCount}</strong> to review</span>
+                <span><strong>{preview.repeatedCount}</strong> repeated in file</span>
+                <span><strong>{preview.skippedCount}</strong> balance rows excluded</span>
+                <span><strong>{formatAmount(preview.signedTotalMinor, preview.currency)}</strong> signed total</span>
+              </div>
+              {preview.warnings.map((warning) => <p className="security-note" key={warning}>{warning}</p>)}
+              <p className="field-hint">Amounts retain the signs printed in the statement. Correct or exclude rows before importing. The PDF stays in this browser; only the selected transaction rows are saved.</p>
+              <div className="table-scroll">
+                <table className="import-preview-table">
+                  <thead><tr><th>Include</th><th>PDF page</th><th>Date</th><th>Description</th><th>Amount</th><th>Review</th></tr></thead>
+                  <tbody>{draftRows.map((row) => {
+                    const rowKey = importRowKey(row)
+                    const possibleDuplicate = potentialDuplicateRowKeys.includes(rowKey)
+                    const rowReady = isIsoDate(row.date ?? '') && Boolean(row.description.trim())
+                      && row.description.trim().length <= 500 && parseInputAmount(row.amountText) !== null
+                    return (
+                    <tr key={rowKey} className={!row.include ? 'import-row-excluded' : undefined}>
+                      <td><input
+                        type="checkbox"
+                        aria-label={`Include page ${row.page}, row ${row.rowNumber}`}
+                        checked={row.include}
+                        onChange={(event) => {
+                          const include = event.target.checked
+                          setDraftRows((current) => current.map((item) => importRowKey(item) === rowKey ? { ...item, include } : item))
+                          setSavedImport(null)
+                          setImportIdempotencyKey(crypto.randomUUID())
+                          if (possibleDuplicate) {
+                            setConfirmedDuplicateRowKeys((current) => include
+                              ? [...new Set([...current, rowKey])]
+                              : current.filter((key) => key !== rowKey))
+                          }
+                        }}
+                      /></td>
+                      <td>{row.page}</td>
+                      <td><input aria-label={`Transaction date on page ${row.page}, row ${row.rowNumber}`} type="date" value={row.date ?? ''} onChange={(event) => updateDraftRow(rowKey, { date: event.target.value || null })} /></td>
+                      <td><input aria-label={`Description on page ${row.page}, row ${row.rowNumber}`} type="text" maxLength={500} value={row.description} onChange={(event) => updateDraftRow(rowKey, { description: event.target.value })} /></td>
+                      <td><input aria-label={`Amount on page ${row.page}, row ${row.rowNumber}`} type="text" inputMode="decimal" value={row.amountText} onChange={(event) => updateDraftRow(rowKey, { amountText: event.target.value })} /></td>
+                      <td>{possibleDuplicate
+                        ? <strong>Possible duplicate. Include only if it is a separate transaction.</strong>
+                        : row.issue && !rowReady ? row.issue
+                          : row.repeatedInFile ? 'Repeated in this statement; excluded by default.'
+                            : rowReady ? 'Ready' : 'Enter a valid date, description, and amount.'}</td>
+                    </tr>
+                  )})}</tbody>
+                </table>
+              </div>
+              <button className="primary-button" type="button" disabled={busy || !canImport || Boolean(savedImport)} onClick={() => void importStatement()}>
+                {busy ? 'Importing…' : savedImport ? 'Import saved' : `Import ${selectedRows.length} transaction${selectedRows.length === 1 ? '' : 's'}`}
+              </button>
+              {savedImport && <div className="import-saved-panel" role="status">
+                <strong>{savedImport.alreadyImported ? 'Already imported' : 'Import complete'}</strong>
+                <span>{savedImport.importedTransactionCount} transactions · statement ending {savedImport.statementEndDate}</span>
+                {savedImport.possibleDuplicateCount ? <span>{savedImport.possibleDuplicateCount} possible duplicate transaction(s) were included after your confirmation.</span> : null}
+              </div>}
+            </div>
+          )}
+
+          <div className="import-preview-section import-history-section">
+            <h2>Imported statements</h2>
+            {importHistory.length === 0 ? <p className="section-note">No statements have been imported for this household yet.</p> : (
+              <div className="table-scroll">
+                <table className="import-history-table">
+                  <thead><tr><th>Account</th><th>Statement ending</th><th>Transactions</th><th>Imported</th></tr></thead>
+                  <tbody>{importHistory.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.accountLabel}</td>
+                      <td>{item.statementEndDate}</td>
+                      <td>{item.importedTransactionCount}</td>
+                      <td><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+      {message && <p className="form-message" role="status">{message}</p>}
+    </section>
   )
 }
 
@@ -237,10 +680,12 @@ function HouseholdSettingsPage() {
         body: JSON.stringify({ email }),
       })
       if (!response.ok) throw new Error(await responseError(response, 'Invitation could not be created.'))
-      const data = await response.json() as { invitation: { acceptanceUrl: string } }
+      const data = await response.json() as { invitation: { invitedEmail: string; emailSent: boolean; acceptanceUrl?: string } }
       setEmail('')
-      setShareLink(data.invitation.acceptanceUrl)
-      setMessage('Invitation created. Copy the link below and share it with the invited person. The link is shown only once.')
+      setShareLink(data.invitation.acceptanceUrl ?? '')
+      setMessage(data.invitation.emailSent
+        ? `Invitation email sent to ${data.invitation.invitedEmail}.`
+        : 'The invitation email could not be sent. Copy the one-time link below and share it privately.')
       setRefreshKey((key) => key + 1)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Invitation could not be created.')
@@ -260,9 +705,11 @@ function HouseholdSettingsPage() {
       })
       if (!response.ok) throw new Error(await responseError(response, `Invitation could not be ${action === 'resend' ? 'resent' : 'revoked'}.`))
       if (action === 'resend') {
-        const data = await response.json() as { invitation: { acceptanceUrl: string } }
-        setShareLink(data.invitation.acceptanceUrl)
-        setMessage('A replacement link was created. Copy and share the new link below.')
+        const data = await response.json() as { invitation: { invitedEmail: string; emailSent: boolean; acceptanceUrl?: string } }
+        setShareLink(data.invitation.acceptanceUrl ?? '')
+        setMessage(data.invitation.emailSent
+          ? `A new invitation email was sent to ${data.invitation.invitedEmail}.`
+          : 'The replacement email could not be sent. Copy the new one-time link below and share it privately.')
       } else {
         setShareLink('')
         setMessage('Invitation revoked. Its link can no longer be used.')
@@ -303,17 +750,17 @@ function HouseholdSettingsPage() {
           {household.role === 'owner' && (
             <>
               <h2>Invite someone</h2>
-              <p className="section-note">There is no fixed member count. Invitation links expire after seven days. Share each one-time link only with its invited email address.</p>
+              <p className="section-note">There is no fixed member count. HomeFinance emails each invitation. Links expire after seven days; if email delivery fails, you can copy the one-time link and share it privately.</p>
               <form className="invite-form" onSubmit={createInvitation}>
                 <label htmlFor="invite-email">Email address</label>
                 <div className="invite-form-row">
                   <input id="invite-email" type="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
-                  <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create invitation'}</button>
+                  <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send invitation'}</button>
                 </div>
               </form>
               {shareLink && (
                 <div className="share-link-panel">
-                  <label htmlFor="new-invitation-link">One-time invitation link</label>
+                  <label htmlFor="new-invitation-link">One-time invitation link (email fallback)</label>
                   <div className="invite-form-row">
                     <input id="new-invitation-link" type="text" readOnly value={shareLink} onFocus={(event) => event.currentTarget.select()} />
                     <button className="primary-button" type="button" onClick={() => void copyShareLink()}>Copy link</button>
@@ -477,7 +924,7 @@ function CreateAccountPage() {
       if (!response.ok) throw new Error(await responseError(response, 'Owner account setup failed. Check the one-time setup code and try again.'))
       setSubmitted(true)
       setBootstrapToken('')
-      setMessage('Account created. Verify your email using the link printed in the backend terminal, then set up your authenticator and household.')
+      setMessage('Account created. Check your email for a verification link. If email delivery is not configured locally, check the backend terminal. Then set up your authenticator and household.')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Account setup failed. Please try again.')
     } finally {
@@ -832,7 +1279,7 @@ function InvitationAcceptancePage() {
       if (!response.ok) throw new Error(await responseError(response, 'Account creation failed. Check that this invitation is current and for this email address.'))
       setPassword('')
       setAccountCreated(true)
-      setMessage('Account created. Verify your email using the link printed in the backend terminal. Then set up your authenticator to finish joining the household.')
+      setMessage('Account created. Check your email for a verification link. If email delivery is not configured locally, check the backend terminal. Then set up your authenticator to finish joining the household.')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Account creation failed.')
     } finally {

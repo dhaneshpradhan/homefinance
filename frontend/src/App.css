@@ -249,7 +249,7 @@ h1 {
 }
 
 .primary-button:hover:not(:disabled) { background: #175a3d; }
-.primary-button:disabled { cursor: wait; opacity: 0.7; }
+.primary-button:disabled { cursor: not-allowed; opacity: 0.7; }
 
 .form-message {
   margin: 0.5rem 0 0;
@@ -413,4 +413,60 @@ h1 {
   .nav-link { flex: 0 0 auto; padding: 0.65rem 0.75rem; font-size: 0.88rem; }
   .page-card { padding: 1.4rem; }
   .page-description { font-size: 1rem; }
+}
+
+.imports-page { display: grid; gap: 1.1rem; }
+.import-account-select,
+.import-upload-panel,
+.account-create-panel,
+.import-preview-section {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid #dce5df;
+  border-radius: 14px;
+  background: #fff;
+}
+.import-account-select,
+.import-upload-panel > label,
+.period-end-prompt > label { font-weight: 650; }
+.import-account-select select,
+.import-upload-panel input,
+.period-end-prompt input { width: 100%; }
+.account-create-panel summary { cursor: pointer; font-weight: 650; }
+.account-create-form { margin-top: 1rem; }
+.import-file-name { overflow-wrap: anywhere; margin: 0; }
+.import-preview-section h2 { margin: 0; font-size: 1.15rem; }
+.import-summary { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+.import-summary span {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #dce5df;
+  border-radius: 999px;
+  background: #f5f8f6;
+  font-size: 0.9rem;
+}
+.import-preview-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+.import-preview-table th,
+.import-preview-table td { padding: 0.65rem; border-bottom: 1px solid #e7ede9; vertical-align: top; }
+.import-preview-table td:nth-child(4) { min-width: 14rem; overflow-wrap: anywhere; }
+.import-preview-table td:last-child { min-width: 16rem; }
+.import-preview-table td input[type="text"],
+.import-preview-table td input[type="date"] { min-width: 8rem; width: 100%; }
+.import-preview-table td:nth-child(4) input { min-width: 14rem; }
+.import-history-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+.import-history-table th,
+.import-history-table td { padding: 0.65rem; border-bottom: 1px solid #e7ede9; }
+.import-row-excluded { color: #68756d; background: #f8faf8; }
+.import-saved-panel {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #b9d8c2;
+  border-radius: 10px;
+  background: #f0f8f2;
+}
+.period-end-prompt { max-width: 32rem; }
+
+@media (max-width: 700px) {
+  .import-preview-table { min-width: 1050px; }
 }

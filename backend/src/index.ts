@@ -15,7 +15,8 @@ app.disable('x-powered-by')
 
 // Better Auth must receive the raw request stream before JSON body parsing.
 app.all('/api/auth/*splat', toNodeHandler(auth))
-app.use(express.json({ limit: '32kb' }))
+// Supports reviewed transaction payloads while keeping a strict bounded request size.
+app.use(express.json({ limit: '2mb' }))
 
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })

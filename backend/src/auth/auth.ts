@@ -4,6 +4,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { twoFactor } from 'better-auth/plugins'
 import type { RowDataPacket } from 'mysql2'
 import { getDatabasePool } from '../db/pool.js'
+import { isEmailDeliveryConfigured, sendVerificationEmail } from '../email/brevo.js'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]
@@ -83,10 +84,9 @@ export const auth = betterAuth({
   emailVerification: {
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url }) => {
-      if (process.env.NODE_ENV === 'production') {
-        throw new Error('Production email verification delivery is not configured')
-      }
-      // Local-only developer convenience. Configure a real mail provider before production.
+      if (isEmailDeliveryConfigured()) return sendVerificationEmail(user.email, url)
+      if (process.env.NODE_ENV === 'production') throw new Error('Email delivery is not configured')
+      // Local-only convenience when no transactional email credentials are configured.
       console.info(`HomeFinance local verification link for ${user.email}: ${url}`)
     },
   },

@@ -16,7 +16,7 @@ This backlog is organized as demonstrable stories. Each task is a checkbox so wo
 | HF-03 | Household data model and authorization foundation | 5 | HF-01 |
 | HF-04 | Owner onboarding and multi-member invitations | 8 | HF-02, HF-03 |
 | HF-05 | Password sign-in and authenticator MFA | 8 | HF-03, HF-04 |
-| HF-06 | CSV upload, preview, and safe import | 8 | HF-03, HF-05 |
+| HF-06 | PDF statement preview and safe import | 8 | HF-03, HF-05 |
 | HF-07 | Transaction review and custom categories | 5 | HF-06 |
 | HF-08 | Financial classifications and split correctness | 8 | HF-07 |
 | HF-09 | Shared monthly budget and dashboard | 5 | HF-07, HF-08 |
@@ -43,7 +43,7 @@ Tasks:
 - [x] Create a private HomeFinance repository with `main` as the default branch, add `README.md` and `.gitignore`, and commit/push the planning documents.
 - [ ] Enforce branch protection on `main` when the repository plan supports it; GitHub currently reports that rules are not enforced for this private repo.
 - [x] Add a basic React + TypeScript frontend and Node.js backend structure with local development instructions.
-- [ ] Confirm Hostinger Premium can run the selected Node.js app and identify its deployment, environment-variable, database, upload, and logging limits.
+- [ ] Confirm Hostinger Premium can run the selected Node.js app and identify its deployment, environment-variable, database, and logging limits.
 - [ ] Create a separate MySQL/MariaDB database and least-privilege application user; keep credentials out of the repository.
 - [ ] Configure the `finance.dhanesh.org` subdomain to point to the app without changing the apex `dhanesh.org` WordPress records.
 - [ ] Configure HTTPS for the subdomain and verify redirects to HTTPS.
@@ -108,8 +108,9 @@ Tasks:
 - [x] Implement a server-enforced, single-use first-owner signup claim; public account creation stays closed without the secret.
 - [x] Add a verified-owner-only API operation that transactionally creates the household and initial owner membership.
 - [x] Build the owner sign-up, sign-in, and household setup pages; local verification links are available in the backend terminal.
-- [ ] Configure production email delivery and complete verification with the provider.
+- [ ] Configure Brevo transactional email for account verification and household invitations; verify the sender domain and complete delivery checks without including transaction data in messages.
 - [x] Build owner-only invitation create/list/resend/revoke screens and an active-member list; do not impose a product-level fixed member count.
+- [x] Send an invitation email after invitation creation or resend; retain a one-time copy-link fallback when delivery is unavailable.
 - [x] Generate random single-use invitation tokens, store only SHA-256 token hashes, expire after seven days, and rate-limit invite creation.
 - [x] Build invite acceptance with email matching, verified account setup, and required authenticator MFA.
 - [x] Support invitation expiry, resend, cancellation, duplicate email, existing-user, and removed-member reactivation cases.
@@ -142,30 +143,32 @@ Tasks:
 
 **Acceptance criteria:** Every household user signs in separately with password and MFA. Sessions cannot be read from browser storage and can be revoked. Lost-authenticator recovery does not permit access without account verification.
 
-## HF-06 — CSV upload, preview, and safe import
+## HF-06 — PDF statement preview and safe import
 
-**As a household member,** I want to upload transaction CSVs and review the parsed data before import so mistakes and duplicates do not silently enter the ledger.
+**As a household member,** I want to select a PDF statement and review extracted transaction rows before import so mistakes and duplicates do not silently enter the ledger.
 
-**Demonstrable deliverable:** A sample CSV can be uploaded, mapped, previewed, corrected, imported, and re-imported without silently duplicating all rows.
+**Demonstrable deliverable:** Supported text-based PDF statements can be previewed locally in the browser, corrected, imported, and re-imported without silently duplicating all rows.
 
 **Complexity:** 8 points  
 **Dependencies:** HF-03, HF-05
 
 Tasks:
 
-- [ ] Add import-batch, column-mapping, and source-row data structures with household/account ownership.
-- [ ] Build account-label selection and monthly statement-period selection.
-- [ ] Validate upload size, allowed file type, encoding, row count, and CSV structure; reject unsupported files safely.
-- [ ] Parse date, description, amount, and optional debit/credit columns; preserve source row numbers and raw amount text needed for traceability.
-- [ ] Show column mapping and a preview before committing transactions.
-- [ ] Report malformed rows and let the user correct mapping or exclude a row explicitly; never silently discard a row.
-- [ ] Normalize imported amounts to integer minor units and identify currency/sign convention before commit.
-- [ ] Detect exact-file re-imports and probable duplicate transactions; present suspected duplicates for confirmation.
-- [ ] Store temporary uploads outside public web paths with random filenames and delete after successful import by default; cover failed-import cleanup.
-- [ ] Add import idempotency so retries cannot create duplicate rows for the same committed batch/source row.
-- [ ] **Verification:** Test supported sample CSVs, quoted commas, Unicode descriptions, invalid dates/amounts, debit-credit formats, empty files, oversized files, formula-like cell text, duplicate files/rows, and cleanup after success/failure.
+- [x] Add import-batch and source-row data structures with household/account ownership.
+- [x] Build account-label selection and statement-period detection/confirmation.
+- [x] Validate PDF file type, size, page count, and extractable text; reject scanned PDFs and unsupported layouts safely.
+- [x] Extract transaction date, description, and amount from the supported statement layouts; preserve page/row references for traceability.
+- [x] Parse statement PDFs in the browser so the original statement is not sent to or stored by the server.
+- [x] Show extracted rows and a preview before committing transactions.
+- [x] Report malformed rows and let the user correct fields or exclude a row explicitly; never silently discard a row.
+- [x] Normalize imported amounts to integer minor units and preserve each statement's signed amount convention before commit.
+- [x] Detect exact-file re-imports and probable duplicate transactions; require explicit confirmation before including suspected duplicates.
+- [x] Ensure original PDFs are released from browser memory after preview/commit or cancellation; do not retain source files.
+- [x] Add import idempotency so retries cannot create duplicate rows for the same committed batch/source row.
+- [x] Show household members a history of imported statements with account, statement end date, import time, and row count.
+- [ ] **Verification:** Test supported text-based PDF samples, selectable-text checks, multi-page tables, wrapped descriptions, missing/ambiguous dates, malformed amounts, empty/scanned files, oversized/page-limit files, repeated rows, and unsupported layouts.
 
-**Acceptance criteria:** The user sees row counts, parsing errors, duplicates, and a preview before commit. Imported totals can be reconciled to the selected CSV. Uploaded raw files are private and removed according to retention rules.
+**Acceptance criteria:** The user sees extracted rows, corrects or excludes issues, confirms suspected duplicates, and saves selected transactions to a household-scoped ledger. Retries and exact-file re-imports do not silently duplicate rows. The original PDF is never sent to or retained by HomeFinance.
 
 ## HF-07 — Transaction review and custom categories
 
@@ -289,13 +292,13 @@ Tasks:
 - [ ] Verify HTTPS, secure cookies, CSRF protections, CORS policy, security headers, no-store responses, and production error handling.
 - [ ] Verify secrets do not appear in Git history, build artifacts, logs, or frontend assets; rotate any secret exposed during development.
 - [ ] Verify MFA secret encryption/key location, recovery-code handling, and session revocation behavior.
-- [ ] Verify uploaded files are private, cleaned up, not served from public paths, and constrained by tested limits.
+- [ ] Verify PDF files remain in the browser, parser size/page limits are enforced, and extracted transaction data stays household-scoped.
 - [ ] Confirm Hostinger at-rest encryption and backup coverage for this plan; document provider-managed controls separately from app controls.
 - [ ] Configure backup cadence and create an independent encrypted backup if required by the agreed recovery plan.
 - [ ] Perform a restore exercise into a non-production environment and record the result.
 - [ ] Run dependency and secret scanning; triage high-severity findings before release.
 - [ ] Complete end-to-end acceptance using synthetic data only; keep real bank exports out of GitHub, issue trackers, logs, and test fixtures.
-- [ ] **Verification:** Capture pass/fail evidence for cross-household isolation, upload abuse cases, report privacy, MFA recovery, backup restore, and mobile/browser usability.
+- [ ] **Verification:** Capture pass/fail evidence for cross-household isolation, PDF parsing limits, report privacy, MFA recovery, backup restore, and mobile/browser usability.
 
 **Acceptance criteria:** No known unresolved critical/high security issue remains; household isolation tests pass; restore is demonstrated; and the owner explicitly decides when to use real statement data. The backlog does not itself authorize deployment.
 

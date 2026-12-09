@@ -1,6 +1,6 @@
 # HomeFinance
 
-For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. The local email verification URL appears in the backend terminal. After verification, set up an authenticator and create the household. Owners can create household invitations in **Household settings**; each invite link is shown once for manual sharing. Before using invitations, apply `backend/migrations/0004_invitation_reservations.sql`. Production email delivery and member removal remain pending.
+For first local owner setup, apply `backend/migrations/0003_owner_bootstrap.sql`, set a private `OWNER_BOOTSTRAP_SECRET` in `backend/.env`, and use the **First-time setup** link in the app. With Brevo configured, verification links and household invitations are emailed; without it during local development, verification links appear in the backend terminal and invitation links can be copied as a fallback. Apply migrations `0004_invitation_reservations.sql` and `0005_statement_imports.sql` before using invitations and saved statement imports. Production requires Brevo sender verification and private API-key configuration. Member removal remains pending.
 
 HomeFinance is a private household finance app for monthly transaction review. Product scope and tracked work are documented in [PRD.md](PRD.md) and [USER_STORIES.md](USER_STORIES.md).
 
@@ -43,4 +43,4 @@ npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. The page checks the API health endpoint through the development proxy. The current UI and health endpoint do not query the database or use financial data. The initial household schema is in `backend/migrations/0001_household_foundation.sql`.
+Open the local address printed by Vite. The import preview parses PDF files in the browser and does not upload the original statement. After review, selected transaction rows are saved to the household database. Apply migrations 0001 through 0005 and run `npm run db:check` before importing. The health endpoint does not query financial data.

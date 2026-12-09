@@ -4,6 +4,8 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise'
 import { requireAuthenticated, requireHouseholdMembership } from '../auth/middleware.js'
 import type { HouseholdContext } from '../auth/context.js'
 import { getDatabasePool } from '../db/pool.js'
+import { isEmailDeliveryConfigured, sendHouseholdInvitation } from '../email/brevo.js'
+import { householdImportRouter } from '../imports/routes.js'
 
 type HouseholdRow = RowDataPacket & {
   id: string
@@ -32,9 +34,20 @@ type MemberRow = RowDataPacket & {
   joinedAt: Date
 }
 
+type AccountRow = RowDataPacket & {
+  id: string
+  label: string
+  accountType: string
+  ownershipType: 'household' | 'individual'
+  ownerUserId: string | null
+  ownerName: string | null
+}
+
 const api = express.Router()
 const household = express.Router()
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+household.use('/imports', householdImportRouter)
 
 function originAllowed(request: Request): boolean {
   return request.get('origin') === (process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173')
@@ -117,6 +130,84 @@ api.get('/me/households', requireAuthenticated, async (request, response) => {
     return response.json({ households: rows })
   } catch {
     return response.status(503).json({ error: 'Households could not be loaded' })
+  }
+})
+
+api.get('/households/:householdId/accounts', requireAuthenticated, requireHouseholdMembership, async (request, response) => {
+  const context = request.householdContext
+  if (!context) return response.status(404).json({ error: 'Household not found' })
+  try {
+    const [rows] = await getDatabasePool().execute<AccountRow[]>(
+      `SELECT a.id, a.label, a.account_type AS accountType,
+              a.ownership_type AS ownershipType, a.owner_user_id AS ownerUserId,
+              u.display_name AS ownerName
+       FROM household_accounts AS a
+       LEFT JOIN app_users AS u ON u.id = a.owner_user_id
+       WHERE a.household_id = ? AND a.archived_at IS NULL
+       ORDER BY a.label`,
+      [context.householdId],
+    )
+    return response.json({ accounts: rows })
+  } catch {
+    return response.status(503).json({ error: 'Household accounts could not be loaded' })
+  }
+})
+
+api.post('/households/:householdId/accounts', requireAuthenticated, requireHouseholdMembership, async (request, response) => {
+  const context = request.householdContext
+  if (!context) return response.status(404).json({ error: 'Household not found' })
+  if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
+  const label = typeof request.body?.label === 'string' ? request.body.label.trim() : ''
+  const accountType = request.body?.accountType
+  const ownershipType = request.body?.ownershipType
+  const ownerUserId = typeof request.body?.ownerUserId === 'string' ? request.body.ownerUserId : null
+  const accountTypes = ['checking', 'credit_card', 'savings', 'mortgage', 'loan', 'other']
+  if (!label || label.length > 100 || !accountTypes.includes(accountType)) {
+    return response.status(400).json({ error: 'Provide an account label and supported account type' })
+  }
+  if (!['household', 'individual'].includes(ownershipType)) {
+    return response.status(400).json({ error: 'Choose household or individual ownership' })
+  }
+  if ((ownershipType === 'household' && ownerUserId) || (ownershipType === 'individual' && !ownerUserId)) {
+    return response.status(400).json({ error: 'Individual accounts need an owner; household accounts do not' })
+  }
+
+  const connection = await getDatabasePool().getConnection()
+  try {
+    await connection.beginTransaction()
+    if (ownershipType === 'individual') {
+      const [owners] = await connection.execute<RowDataPacket[]>(
+        `SELECT user_id FROM household_memberships
+         WHERE household_id = ? AND user_id = ? AND membership_status = 'active' LIMIT 1`,
+        [context.householdId, ownerUserId],
+      )
+      if (!owners.length) {
+        await connection.rollback()
+        return response.status(400).json({ error: 'Choose an active member of this household as the account owner' })
+      }
+    }
+    const id = randomUUID()
+    await connection.execute(
+      `INSERT INTO household_accounts
+         (id, household_id, label, account_type, ownership_type, owner_user_id, created_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, context.householdId, label, accountType, ownershipType, ownerUserId, context.userId],
+    )
+    await connection.execute(
+      `INSERT INTO audit_events (household_id, actor_user_id, action, entity_type, entity_id)
+       VALUES (?, ?, 'household.account.created', 'account', ?)`,
+      [context.householdId, context.userId, id],
+    )
+    await connection.commit()
+    return response.status(201).json({ account: { id, label, accountType, ownershipType, ownerUserId } })
+  } catch (error) {
+    await connection.rollback()
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      return response.status(409).json({ error: 'An account with this label already exists in the household' })
+    }
+    return response.status(503).json({ error: 'Household account could not be created' })
+  } finally {
+    connection.release()
   }
 })
 
@@ -326,26 +417,28 @@ household.post('/invitations', async (request, response) => {
   const context = ownerContext(request, response)
   if (!context) return
   if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
-  if (process.env.NODE_ENV === 'production') {
-    return response.status(503).json({ error: 'Invitation email delivery is not configured' })
-  }
   const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : ''
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return response.status(400).json({ error: 'Enter a valid email address' })
   }
+  if (process.env.NODE_ENV === 'production' && !isEmailDeliveryConfigured()) {
+    return response.status(503).json({ error: 'Invitation email delivery is not configured' })
+  }
 
   const connection = await getDatabasePool().getConnection()
   let inviteToken = ''
+  let householdName = ''
   try {
     await connection.beginTransaction()
-    const [households] = await connection.execute<(RowDataPacket & { ownerUserId: string })[]>(
-      `SELECT owner_user_id AS ownerUserId FROM households WHERE id = ? FOR UPDATE`,
+    const [households] = await connection.execute<(RowDataPacket & { ownerUserId: string; name: string })[]>(
+      `SELECT owner_user_id AS ownerUserId, name FROM households WHERE id = ? FOR UPDATE`,
       [context.householdId],
     )
     if (households[0]?.ownerUserId !== context.userId) {
       await connection.rollback()
       return response.status(403).json({ error: 'Household owner access is required' })
     }
+    householdName = households[0].name
     const [memberRows] = await connection.execute<(RowDataPacket & { membershipStatus: string })[]>(
       `SELECT hm.membership_status AS membershipStatus
        FROM household_memberships hm INNER JOIN app_users u ON u.id = hm.user_id
@@ -375,12 +468,23 @@ household.post('/invitations', async (request, response) => {
     const created = await writeInvitation(connection, context.householdId, context.userId, email)
     inviteToken = created.token
     await connection.commit()
+    const acceptanceUrl = createInvitationLink(inviteToken)
+    let emailSent = false
+    if (isEmailDeliveryConfigured()) {
+      try {
+        await sendHouseholdInvitation(email, householdName, acceptanceUrl)
+        emailSent = true
+      } catch {
+        // Keep the invitation valid and offer its one-time link as a fallback.
+      }
+    }
     return response.status(201).json({
       invitation: {
         id: created.id,
         invitedEmail: email,
         status: 'pending',
-        acceptanceUrl: createInvitationLink(inviteToken),
+        emailSent,
+        ...(!emailSent ? { acceptanceUrl } : {}),
       },
     })
   } catch {
@@ -395,12 +499,13 @@ household.post('/invitations/:invitationId/resend', async (request, response) =>
   const context = ownerContext(request, response)
   if (!context) return
   if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
-  if (process.env.NODE_ENV === 'production') {
+  if (process.env.NODE_ENV === 'production' && !isEmailDeliveryConfigured()) {
     return response.status(503).json({ error: 'Invitation email delivery is not configured' })
   }
   const connection = await getDatabasePool().getConnection()
   let replacementToken = ''
   let invitedEmail = ''
+  let householdName = ''
   try {
     await connection.beginTransaction()
     const [rows] = await connection.execute<(RowDataPacket & {
@@ -419,6 +524,10 @@ household.post('/invitations/:invitationId/resend', async (request, response) =>
       await connection.rollback()
       return response.status(409).json({ error: 'Only an unaccepted invitation can be resent' })
     }
+    const [households] = await connection.execute<(RowDataPacket & { name: string })[]>(
+      `SELECT name FROM households WHERE id = ? LIMIT 1`, [context.householdId],
+    )
+    householdName = households[0]?.name ?? 'your household'
     if (!await enforceInviteRateLimit(connection, context.householdId, context.userId)) {
       await connection.rollback()
       return response.status(429).json({ error: 'Invitation rate limit reached. Try again later.' })
@@ -435,12 +544,23 @@ household.post('/invitations/:invitationId/resend', async (request, response) =>
       [context.householdId, context.userId, oldInvite.id],
     )
     await connection.commit()
+    const acceptanceUrl = createInvitationLink(replacementToken)
+    let emailSent = false
+    if (isEmailDeliveryConfigured()) {
+      try {
+        await sendHouseholdInvitation(oldInvite.invitedEmail, householdName, acceptanceUrl)
+        emailSent = true
+      } catch {
+        // Keep the rotated invitation valid and offer its one-time link as a fallback.
+      }
+    }
     return response.json({
       invitation: {
         id: replacement.id,
         invitedEmail: oldInvite.invitedEmail,
         status: 'pending',
-        acceptanceUrl: createInvitationLink(replacementToken),
+        emailSent,
+        ...(!emailSent ? { acceptanceUrl } : {}),
       },
     })
   } catch {

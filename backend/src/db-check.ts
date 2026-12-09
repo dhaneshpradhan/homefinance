@@ -16,12 +16,15 @@ const expectedTables = [
   'auth_verifications',
   'auth_two_factors',
   'owner_bootstrap_state',
+  'import_batches',
+  'household_transactions',
 ]
 const expectedMigrations = [
   '0001_household_foundation',
   '0002_better_auth',
   '0003_owner_bootstrap',
   '0004_invitation_reservations',
+  '0005_statement_imports',
 ]
 
 try {
@@ -41,7 +44,7 @@ try {
     if (missingTables.length) console.error(`Missing tables: ${missingTables.join(', ')}`)
     process.exitCode = 1
   } else {
-    console.log('Database connection succeeded; household, Better Auth, onboarding, and invitation migrations are present.')
+    console.log('Database connection succeeded; household, Better Auth, onboarding, invitations, and statement import migrations are present.')
   }
 } catch (error) {
   console.error('HomeFinance database check failed.')
