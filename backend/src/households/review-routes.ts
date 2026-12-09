@@ -5,6 +5,7 @@ import { getDatabasePool } from '../db/pool.js'
 
 type CategoryType = 'expense' | 'income' | 'transfer'
 type ReviewStatus = 'needs_review' | 'reviewed'
+type FinancialType = 'unclassified' | 'expense' | 'income' | 'transfer' | 'refund' | 'mortgage_payment'
 type CategoryRow = RowDataPacket & {
   id: string
   name: string
@@ -26,6 +27,9 @@ type TransactionRow = RowDataPacket & {
   categoryId: string | null
   categoryName: string | null
   categoryType: CategoryType | null
+  financialType: FinancialType
+  allocationCount: number
+  transferLinked: number | boolean
   reviewStatus: ReviewStatus
   reviewNote: string | null
   version: number
@@ -160,6 +164,9 @@ function transactionPayload(row: TransactionRow) {
     categoryId: row.categoryId,
     categoryName: row.categoryName,
     categoryType: row.categoryType,
+    financialType: row.financialType,
+    allocationCount: Number(row.allocationCount),
+    transferLinked: Boolean(row.transferLinked),
     status: row.reviewStatus,
     reviewNote: row.reviewNote,
     version: Number(row.version),
@@ -284,6 +291,7 @@ router.post('/transactions/category-suggestions', async (request, response) => {
        INNER JOIN household_categories AS c
          ON c.id = t.category_id AND c.household_id = t.household_id
        WHERE t.household_id = ? AND c.archived_at IS NULL
+         AND c.category_type IN ('expense', 'income')
        ORDER BY t.updated_at DESC, t.created_at DESC
        LIMIT 5000`,
       [household.householdId],
@@ -366,7 +374,6 @@ router.post('/transactions/category-assignments', async (request, response) => {
   const household = context(request, response)
   if (!household) return
   if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
-  if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
   const sourceTransactionId = request.body?.sourceTransactionId
   const assignments = request.body?.transactions
   if (typeof sourceTransactionId !== 'string' || !uuidPattern.test(sourceTransactionId)
@@ -387,8 +394,8 @@ router.post('/transactions/category-assignments', async (request, response) => {
   const connection = await getDatabasePool().getConnection()
   try {
     await connection.beginTransaction()
-    const [sources] = await connection.execute<(RowDataPacket & { categoryId: string; categoryName: string })[]>(
-      `SELECT t.category_id AS categoryId, c.name AS categoryName
+    const [sources] = await connection.execute<(RowDataPacket & { categoryId: string; categoryName: string; categoryType: CategoryType })[]>(
+      `SELECT t.category_id AS categoryId, c.name AS categoryName, c.category_type AS categoryType
        FROM household_transactions AS t
        INNER JOIN household_categories AS c
          ON c.id = t.category_id AND c.household_id = t.household_id
@@ -422,9 +429,9 @@ router.post('/transactions/category-assignments', async (request, response) => {
     for (const target of targets) {
       const [update] = await connection.execute<ResultSetHeader>(
         `UPDATE household_transactions
-         SET category_id = ?, version = version + 1, updated_by_user_id = ?
+         SET category_id = ?, financial_type = ?, version = version + 1, updated_by_user_id = ?
          WHERE id = ? AND household_id = ? AND category_id IS NULL AND version = ?`,
-        [source.categoryId, household.userId, target.id, household.householdId, target.version],
+        [source.categoryId, source.categoryType, household.userId, target.id, household.householdId, target.version],
       )
       if (update.affectedRows !== 1) throw new Error('A selected transaction changed during category assignment')
       await connection.execute(
@@ -450,6 +457,7 @@ router.get('/transactions', async (request, response) => {
   const accountId = typeof request.query.accountId === 'string' ? request.query.accountId : ''
   const categoryId = typeof request.query.categoryId === 'string' ? request.query.categoryId : ''
   const status = typeof request.query.status === 'string' ? request.query.status : ''
+  const financialType = typeof request.query.financialType === 'string' ? request.query.financialType : ''
   const search = typeof request.query.search === 'string' ? request.query.search.trim().slice(0, 100) : ''
   const minimumAmount = parseAmountFilter(request.query.minAmount)
   const maximumAmount = parseAmountFilter(request.query.maxAmount)
@@ -459,6 +467,7 @@ router.get('/transactions', async (request, response) => {
     || (accountId && !uuidPattern.test(accountId))
     || (categoryId && categoryId !== 'uncategorized' && !uuidPattern.test(categoryId))
     || (status && !reviewStatuses.includes(status as ReviewStatus))
+    || (financialType && !['unclassified', 'expense', 'income', 'transfer', 'refund', 'mortgage_payment'].includes(financialType))
     || minimumAmount === null || maximumAmount === null
     || (minimumAmount !== undefined && maximumAmount !== undefined && minimumAmount > maximumAmount)) {
     return response.status(400).json({ error: 'One or more transaction filters are invalid' })
@@ -471,9 +480,10 @@ router.get('/transactions', async (request, response) => {
     values.push(month, month)
   }
   if (accountId) { conditions.push('t.account_id = ?'); values.push(accountId) }
-  if (categoryId === 'uncategorized') conditions.push('t.category_id IS NULL')
+  if (categoryId === 'uncategorized') conditions.push("t.category_id IS NULL AND t.financial_type = 'unclassified'")
   else if (categoryId) { conditions.push('t.category_id = ?'); values.push(categoryId) }
   if (status) { conditions.push('t.review_status = ?'); values.push(status) }
+  if (financialType) { conditions.push('t.financial_type = ?'); values.push(financialType) }
   if (minimumAmount !== undefined) { conditions.push('t.signed_amount_minor >= ?'); values.push(minimumAmount) }
   if (maximumAmount !== undefined) { conditions.push('t.signed_amount_minor <= ?'); values.push(maximumAmount) }
   if (search) {
@@ -492,6 +502,11 @@ router.get('/transactions', async (request, response) => {
               t.transaction_date AS transactionDate, t.description,
               t.signed_amount_minor AS signedAmountMinor, t.currency,
               t.category_id AS categoryId, c.name AS categoryName, c.category_type AS categoryType,
+              t.financial_type AS financialType,
+              (SELECT COUNT(*) FROM household_transaction_allocations AS al
+               WHERE al.transaction_id = t.id AND al.household_id = t.household_id) AS allocationCount,
+              EXISTS(SELECT 1 FROM household_transaction_transfers tr WHERE tr.household_id = t.household_id
+                AND (tr.outgoing_transaction_id = t.id OR tr.incoming_transaction_id = t.id)) AS transferLinked,
               t.review_status AS reviewStatus, t.review_note AS reviewNote,
               t.version, t.updated_by_user_id AS updatedByUserId,
               COALESCE(NULLIF(u.display_name, ''), u.email) AS updatedByName,
@@ -553,6 +568,11 @@ router.patch('/transactions/:transactionId', async (request, response) => {
               t.import_batch_id AS importBatchId, t.transaction_date AS transactionDate,
               t.description, t.signed_amount_minor AS signedAmountMinor, t.currency,
               t.category_id AS categoryId, c.name AS categoryName, c.category_type AS categoryType,
+              t.financial_type AS financialType,
+              (SELECT COUNT(*) FROM household_transaction_allocations AS al
+               WHERE al.transaction_id = t.id AND al.household_id = t.household_id) AS allocationCount,
+              EXISTS(SELECT 1 FROM household_transaction_transfers tr WHERE tr.household_id = t.household_id
+                AND (tr.outgoing_transaction_id = t.id OR tr.incoming_transaction_id = t.id)) AS transferLinked,
               t.review_status AS reviewStatus, t.review_note AS reviewNote, t.version,
               t.updated_by_user_id AS updatedByUserId,
               COALESCE(NULLIF(u.display_name, ''), u.email) AS updatedByName,
@@ -572,6 +592,22 @@ router.patch('/transactions/:transactionId', async (request, response) => {
     if (Number(current.version) !== version) {
       await connection.rollback()
       return response.status(409).json({ error: 'This transaction changed since you opened it. Reload it before saving.', code: 'version_conflict', currentVersion: Number(current.version) })
+    }
+    const categoryWillChange = hasCategory && categoryId !== current.categoryId
+    if (categoryWillChange && (current.transferLinked || ['refund', 'mortgage_payment'].includes(current.financialType))) {
+      await connection.rollback()
+      return response.status(409).json({ error: 'Unlink this financial classification before changing its category', code: 'classification_locked' })
+    }
+    if (categoryWillChange) {
+      const [allocationRows] = await connection.execute<(RowDataPacket & { allocationCount: number })[]>(
+        `SELECT COUNT(*) AS allocationCount FROM household_transaction_allocations
+         WHERE household_id = ? AND transaction_id = ?`,
+        [household.householdId, transactionId],
+      )
+      if (Number(allocationRows[0]?.allocationCount ?? 0) > 0) {
+        await connection.rollback()
+        return response.status(409).json({ error: 'Replace or remove this transaction’s allocations before changing its category', code: 'allocations_exist' })
+      }
     }
     let nextCategory: CategoryRow | null = null
     if (hasCategory && categoryId !== null) {
@@ -597,6 +633,9 @@ router.patch('/transactions/:transactionId', async (request, response) => {
       categoryType: hasCategory ? nextCategory?.categoryType ?? null : current.categoryType,
       status: hasStatus ? status as ReviewStatus : current.reviewStatus,
       reviewNote: hasNote ? reviewNote as string | null : current.reviewNote,
+      financialType: categoryWillChange
+        ? nextCategory?.categoryType === 'expense' || nextCategory?.categoryType === 'income' || nextCategory?.categoryType === 'transfer' ? nextCategory.categoryType : 'unclassified'
+        : current.financialType,
     }
     const before = {
       date: typeof current.transactionDate === 'string' ? current.transactionDate.slice(0, 10) : current.transactionDate.toISOString().slice(0, 10),
@@ -605,6 +644,7 @@ router.patch('/transactions/:transactionId', async (request, response) => {
       categoryName: current.categoryName,
       status: current.reviewStatus,
       reviewNote: current.reviewNote,
+      financialType: current.financialType,
     }
     const changed: Record<string, { before: unknown; after: unknown }> = {}
     for (const key of Object.keys(before) as (keyof typeof before)[]) {
@@ -617,9 +657,9 @@ router.patch('/transactions/:transactionId', async (request, response) => {
     const [update] = await connection.execute<ResultSetHeader>(
       `UPDATE household_transactions
        SET transaction_date = ?, description = ?, category_id = ?, review_status = ?,
-           review_note = ?, version = version + 1, updated_by_user_id = ?
+           review_note = ?, financial_type = ?, version = version + 1, updated_by_user_id = ?
        WHERE id = ? AND household_id = ? AND version = ?`,
-      [next.date, next.description, next.categoryId, next.status, next.reviewNote, household.userId, transactionId, household.householdId, version],
+      [next.date, next.description, next.categoryId, next.status, next.reviewNote, next.financialType, household.userId, transactionId, household.householdId, version],
     )
     if (update.affectedRows !== 1) {
       await connection.rollback()
@@ -631,11 +671,13 @@ router.patch('/transactions/:transactionId', async (request, response) => {
         ...(changed.categoryId ? { categoryId: changed.categoryId.before } : {}),
         ...(changed.categoryName ? { categoryName: changed.categoryName.before } : {}),
         ...(changed.status ? { status: changed.status.before } : {}),
+        ...(changed.financialType ? { financialType: changed.financialType.before } : {}),
       },
       after: {
         ...(changed.categoryId ? { categoryId: changed.categoryId.after } : {}),
         ...(changed.categoryName ? { categoryName: changed.categoryName.after } : {}),
         ...(changed.status ? { status: changed.status.after } : {}),
+        ...(changed.financialType ? { financialType: changed.financialType.after } : {}),
       },
     }
     await connection.execute(
@@ -648,6 +690,11 @@ router.patch('/transactions/:transactionId', async (request, response) => {
               t.import_batch_id AS importBatchId, t.transaction_date AS transactionDate,
               t.description, t.signed_amount_minor AS signedAmountMinor, t.currency,
               t.category_id AS categoryId, c.name AS categoryName, c.category_type AS categoryType,
+              t.financial_type AS financialType,
+              (SELECT COUNT(*) FROM household_transaction_allocations AS al
+               WHERE al.transaction_id = t.id AND al.household_id = t.household_id) AS allocationCount,
+              EXISTS(SELECT 1 FROM household_transaction_transfers tr WHERE tr.household_id = t.household_id
+                AND (tr.outgoing_transaction_id = t.id OR tr.incoming_transaction_id = t.id)) AS transferLinked,
               t.review_status AS reviewStatus, t.review_note AS reviewNote, t.version,
               t.updated_by_user_id AS updatedByUserId,
               COALESCE(NULLIF(u.display_name, ''), u.email) AS updatedByName,

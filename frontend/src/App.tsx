@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { StatementPreview } from './imports/pdf'
 import './App.css'
 
@@ -107,6 +107,22 @@ function safeNextRoute(value: string | null): string {
 
 function AppLayout() {
   const apiStatus = useApiStatus()
+  const location = useLocation()
+  const [householdSetupAvailable, setHouseholdSetupAvailable] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/me/households', { credentials: 'include' })
+      .then(async (response) => {
+        if (!response.ok) return null
+        return await response.json() as { households?: HouseholdInfo[] }
+      })
+      .then((data) => {
+        if (active) setHouseholdSetupAvailable(Array.isArray(data?.households) && data.households.length === 0)
+      })
+      .catch(() => { if (active) setHouseholdSetupAvailable(false) })
+    return () => { active = false }
+  }, [location.pathname])
 
   return (
     <div className="app-shell">
@@ -126,6 +142,10 @@ function AppLayout() {
       <div className="app-layout">
         <nav className="side-nav" aria-label="Main navigation">
           <p className="nav-heading">Household</p>
+          {householdSetupAvailable && <NavLink
+            className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}
+            to="/onboarding/household"
+          >Set up household</NavLink>}
           {sections.map((section) => (
             <NavLink
               key={section.path}
@@ -664,13 +684,19 @@ type ReviewCategory = { id: string; name: string; categoryType: 'expense' | 'inc
 type ReviewTransaction = {
   id: string; accountId: string; accountLabel: string; importBatchId: string; date: string; description: string
   amountMinor: number; currency: string; categoryId: string | null; categoryName: string | null
-  categoryType: 'expense' | 'income' | 'transfer' | null; status: 'needs_review' | 'reviewed'
+  categoryType: 'expense' | 'income' | 'transfer' | null
+  financialType: 'unclassified' | 'expense' | 'income' | 'transfer' | 'refund' | 'mortgage_payment'
+  transferLinked: boolean
+  status: 'needs_review' | 'reviewed'
   reviewNote: string | null; version: number; updatedByUserId: string | null; updatedByName: string | null; updatedAt: string
 }
 type SimilarUncategorizedTransaction = Pick<ReviewTransaction, 'id' | 'accountId' | 'accountLabel' | 'date' | 'description' | 'amountMinor' | 'currency' | 'version'> & {
   score: number; matchKind: 'exact' | 'similar'; matchedTransactions: number
 }
 type SimilarMatchReview = { sourceTransactionId: string; categoryId: string; categoryName: string; candidates: SimilarUncategorizedTransaction[] }
+type RefundCandidate = Pick<ReviewTransaction, 'id' | 'accountId' | 'accountLabel' | 'date' | 'description' | 'amountMinor' | 'currency' | 'version'> & { categories: { id: string; name: string; remainingMinor: number }[] }
+type FinancialPanel =
+  | { kind: 'refund'; refundId: string; refundDescription: string; refundAmountMinor: number; refundCurrency: string; candidates: RefundCandidate[] }
 
 function TransactionsPage() {
   const [household, setHousehold] = useState<HouseholdInfo | null>(null)
@@ -683,6 +709,7 @@ function TransactionsPage() {
   const [accountFilter, setAccountFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [financialTypeFilter, setFinancialTypeFilter] = useState('')
   const [minimumAmount, setMinimumAmount] = useState('')
   const [maximumAmount, setMaximumAmount] = useState('')
   const [offset, setOffset] = useState(0)
@@ -696,6 +723,9 @@ function TransactionsPage() {
   const [selectedSimilarIds, setSelectedSimilarIds] = useState<string[]>([])
   const [similarLoadingId, setSimilarLoadingId] = useState('')
   const [applyingSimilar, setApplyingSimilar] = useState(false)
+  const [financialPanel, setFinancialPanel] = useState<FinancialPanel | null>(null)
+  const [financialBusy, setFinancialBusy] = useState(false)
+  const [selectedTransferRows, setSelectedTransferRows] = useState<ReviewTransaction[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
@@ -715,6 +745,7 @@ function TransactionsPage() {
         if (accountFilter) params.set('accountId', accountFilter)
         if (categoryFilter) params.set('categoryId', categoryFilter)
         if (statusFilter) params.set('status', statusFilter)
+        if (financialTypeFilter) params.set('financialType', financialTypeFilter)
         if (minimumAmount) params.set('minAmount', minimumAmount)
         if (maximumAmount) params.set('maxAmount', maximumAmount)
         const [accountResponse, categoryResponse, transactionResponse] = await Promise.all([
@@ -742,7 +773,7 @@ function TransactionsPage() {
     }
     void load()
     return () => { active = false }
-  }, [search, month, accountFilter, categoryFilter, statusFilter, minimumAmount, maximumAmount, offset, includeArchived, refreshKey])
+  }, [search, month, accountFilter, categoryFilter, statusFilter, financialTypeFilter, minimumAmount, maximumAmount, offset, includeArchived, refreshKey])
 
   async function createCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -865,6 +896,64 @@ function TransactionsPage() {
     }
   }
 
+  function moneyText(amountMinor: number, currency: string) {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amountMinor / 100)
+  }
+
+  async function linkSelectedTransferRows() {
+    if (!household || selectedTransferRows.length !== 2) return
+    setFinancialBusy(true); setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/transfers`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firstTransactionId: selectedTransferRows[0].id, secondTransactionId: selectedTransferRows[1].id }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'These transactions could not be marked as the same transfer.'))
+      setMessage('Transfer linked. Both rows remain categorized and are excluded from income and spending.')
+      setSelectedTransferRows([])
+      setRefreshKey((key) => key + 1)
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'These transactions could not be marked as the same transfer.') }
+    finally { setFinancialBusy(false) }
+  }
+
+  async function unlinkTransfer(transaction: ReviewTransaction) {
+    if (!household) return
+    setFinancialBusy(true); setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/${transaction.id}/transfer`, { method: 'DELETE', credentials: 'include' })
+      if (!response.ok) throw new Error(await responseError(response, 'Transfer could not be unlinked.'))
+      setMessage('Transfer unlinked. Both rows are back in review so you can correct the classification.'); setRefreshKey((key) => key + 1)
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Transfer could not be unlinked.') }
+    finally { setFinancialBusy(false) }
+  }
+
+  async function findRefundCandidates(transaction: ReviewTransaction) {
+    if (!household) return
+    setFinancialBusy(true); setMessage(''); setFinancialPanel(null)
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/${transaction.id}/refund-candidates`, { method: 'POST', credentials: 'include' })
+      if (!response.ok) throw new Error(await responseError(response, 'Refund matches could not be found.'))
+      const data = await response.json() as { candidates: RefundCandidate[] }
+      setFinancialPanel({ kind: 'refund', refundId: transaction.id, refundDescription: transaction.description, refundAmountMinor: transaction.amountMinor, refundCurrency: transaction.currency, candidates: data.candidates })
+      if (!data.candidates.length) setMessage('No eligible earlier purchase was found. The refund remains in review and is not netted against a category.')
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Refund matches could not be found.') }
+    finally { setFinancialBusy(false) }
+  }
+
+  async function linkRefund(candidate: RefundCandidate, categoryId: string) {
+    if (!household || financialPanel?.kind !== 'refund') return
+    setFinancialBusy(true); setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/transactions/refunds`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refundTransactionId: financialPanel.refundId, originalTransactionId: candidate.id, categoryId }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Refund could not be linked.'))
+      setFinancialPanel(null); setMessage('Refund linked to the purchase category.'); setRefreshKey((key) => key + 1)
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Refund could not be linked.') }
+    finally { setFinancialBusy(false) }
+  }
+
   return (
     <section className="page-card transaction-page" aria-labelledby="page-title">
       <p className="eyebrow">Shared household ledger</p>
@@ -890,12 +979,20 @@ function TransactionsPage() {
 
         <section className="review-card" aria-labelledby="ledger-title">
           <div className="review-section-heading"><div><h2 id="ledger-title">Ledger</h2><p>{total} matching transaction{total === 1 ? '' : 's'} · newest first</p></div></div>
+          {selectedTransferRows.length > 0 && <div className="similar-review-actions" role="status">
+            <span>{selectedTransferRows.length} Transfer transaction{selectedTransferRows.length === 1 ? '' : 's'} selected. Select exactly two rows that represent the same payment.</span>
+            <button type="button" onClick={() => setSelectedTransferRows([])}>Clear selection</button>
+            <button className="primary-button" type="button" disabled={selectedTransferRows.length !== 2 || financialBusy} onClick={() => void linkSelectedTransferRows()}>
+              {financialBusy ? 'Linking…' : 'Mark selected as same transfer'}
+            </button>
+          </div>}
           <div className="transaction-filters">
             <label>Search description<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0) }} placeholder="Search payee or details" /></label>
             <label>Month<input type="month" value={month} onChange={(event) => { setMonth(event.target.value); setOffset(0) }} /></label>
             <label>Account<select value={accountFilter} onChange={(event) => { setAccountFilter(event.target.value); setOffset(0) }}><option value="">All accounts</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select></label>
             <label>Category<select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0) }}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.filter((item) => !item.archivedAt).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label>Review status<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0) }}><option value="">All statuses</option><option value="needs_review">Needs review</option><option value="reviewed">Reviewed</option></select></label>
+            <label>Financial type<select value={financialTypeFilter} onChange={(event) => { setFinancialTypeFilter(event.target.value); setOffset(0) }}><option value="">All types</option><option value="unclassified">Unclassified</option><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option><option value="refund">Refund</option><option value="mortgage_payment">Mortgage payment</option></select></label>
             <label>Minimum amount<input type="number" step="0.01" value={minimumAmount} onChange={(event) => { setMinimumAmount(event.target.value); setOffset(0) }} /></label>
             <label>Maximum amount<input type="number" step="0.01" value={maximumAmount} onChange={(event) => { setMaximumAmount(event.target.value); setOffset(0) }} /></label>
           </div>
@@ -915,12 +1012,25 @@ function TransactionsPage() {
             </label>)}</div>
             <div className="transaction-edit-footer"><span>{selectedSimilarIds.length} selected</span><button className="primary-button" type="button" disabled={!selectedSimilarIds.length || applyingSimilar} onClick={() => void assignSelectedSimilar()}>{applyingSimilar ? 'Applying…' : `Assign selected to ${similarMatches.categoryName}`}</button></div>
           </section>}
+          {financialPanel?.kind === 'refund' && <section className="similar-review-panel" aria-labelledby="refund-title">
+            <div className="review-section-heading"><div><h3 id="refund-title">Link refund to purchase</h3><p>Choose the earlier purchase and category. Refunds reduce that category, up to the original amount.</p></div></div>
+            {financialPanel.candidates.length === 0 ? <p className="section-note">No eligible purchases found. The refund stays unclassified until it can be reviewed.</p> : <div className="similar-candidate-list">{financialPanel.candidates.map((candidate) => <div className="similar-candidate" key={candidate.id}>
+              <span><strong>{candidate.description}</strong><small>{candidate.accountLabel} · {candidate.date} · {moneyText(candidate.amountMinor, candidate.currency)}</small><small>{candidate.categories.map((category) => `${category.name} (${moneyText(category.remainingMinor, candidate.currency)} remaining)`).join(' · ')}</small></span>
+              <span className="transaction-row-actions">{candidate.categories.map((category) => <button type="button" key={category.id} disabled={financialBusy} onClick={() => void linkRefund(candidate, category.id)}>Link to {category.name}</button>)}</span>
+            </div>)}</div>}
+          </section>}
           {transactions.length === 0 ? <p className="empty-ledger">No transactions match these filters. Import a statement or adjust the filters.</p> : (
             <div className="transaction-list">
               {transactions.map((transaction) => <form className="transaction-edit-card" key={`${transaction.id}-${transaction.version}`} onSubmit={(event) => { event.preventDefault(); void saveTransaction(transaction, event.currentTarget) }}>
                 <div className="transaction-summary">
                   <strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: transaction.currency }).format(transaction.amountMinor / 100)}</strong>
-                  <span>{transaction.accountLabel} · {transaction.date} · Imported from statement</span>
+                  <span>{transaction.accountLabel} · {transaction.date} · {transaction.financialType.replace('_', ' ')}</span>
+                  {transaction.categoryType === 'transfer' && !transaction.transferLinked && <label className="checkbox-label">
+                    <input type="checkbox" checked={selectedTransferRows.some((row) => row.id === transaction.id)} onChange={(event) => {
+                      if (event.target.checked) setSelectedTransferRows((current) => current.some((row) => row.id === transaction.id) ? current : [...current, transaction])
+                      else setSelectedTransferRows((current) => current.filter((row) => row.id !== transaction.id))
+                    }} /> Select to pair with another Transfer
+                  </label>}
                 </div>
                 <div className="transaction-edit-grid">
                   <label>Date<input name="date" type="date" required defaultValue={transaction.date} /></label>
@@ -931,7 +1041,21 @@ function TransactionsPage() {
                 </div>
                 <div className="transaction-edit-footer">
                   <span>{transaction.updatedByName ? `Last edited by ${transaction.updatedByName} · ${new Date(transaction.updatedAt).toLocaleString()}` : 'Not edited yet'}</span>
-                  <span className="transaction-row-actions">{transaction.categoryId && <button type="button" disabled={similarLoadingId === transaction.id} onClick={() => void findSimilarUncategorized(transaction.id)}>{similarLoadingId === transaction.id ? 'Finding matches…' : 'Find similar uncategorized'}</button>}<button className="primary-button" type="submit" disabled={busyId === transaction.id}>{busyId === transaction.id ? 'Saving…' : 'Save review'}</button></span>
+                  <span className="transaction-row-actions">
+                    {transaction.categoryId && (
+                      <button type="button" disabled={similarLoadingId === transaction.id} onClick={() => void findSimilarUncategorized(transaction.id)}>
+                        {similarLoadingId === transaction.id ? 'Finding matches…' : 'Find similar uncategorized'}
+                      </button>
+                    )}
+                    {transaction.transferLinked && (
+                      <button type="button" disabled={financialBusy} onClick={() => void unlinkTransfer(transaction)}>Unlink transfer</button>
+                    )}
+
+                    {!['transfer', 'refund', 'mortgage_payment'].includes(transaction.financialType) && (
+                      <button type="button" disabled={financialBusy} onClick={() => void findRefundCandidates(transaction)}>Link refund</button>
+                    )}
+                    <button className="primary-button" type="submit" disabled={busyId === transaction.id}>{busyId === transaction.id ? 'Saving…' : 'Save review'}</button>
+                  </span>
                 </div>
               </form>)}
             </div>

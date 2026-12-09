@@ -18,7 +18,7 @@ This backlog is organized as demonstrable stories. Each task is a checkbox so wo
 | HF-05 | Password sign-in and authenticator MFA | 8 | HF-03, HF-04 |
 | HF-06 | PDF statement preview and safe import | 8 | HF-03, HF-05 |
 | HF-07 | Transaction review and custom categories | 5 | HF-06 |
-| HF-08 | Financial classifications and split correctness | 8 | HF-07 |
+| HF-08 | Transfer and refund correctness | 5 | HF-07 |
 | HF-09 | Shared monthly budget and dashboard | 5 | HF-07, HF-08 |
 | HF-10 | Monthly review workflow | 3 | HF-09 |
 | HF-11 | Excel report export | 5 | HF-08, HF-09, HF-10 |
@@ -33,7 +33,7 @@ This backlog is organized as demonstrable stories. Each task is a checkbox so wo
 
 **Demonstrable deliverable:** A private GitHub repository builds and deploys a non-sensitive starter page to `finance.dhanesh.org`, while `dhanesh.org` continues to serve the existing WordPress site.
 
-**Complexity:** 5 points  
+**Complexity:** 5 points
 **Dependencies:** None
 
 Tasks:
@@ -79,7 +79,7 @@ Tasks:
 
 **Demonstrable deliverable:** Database-backed household, member, account-label, and audit foundations with automated tests proving household scoping.
 
-**Complexity:** 5 points  
+**Complexity:** 5 points
 **Dependencies:** HF-01
 
 Tasks:
@@ -193,28 +193,28 @@ Tasks:
 
 **Acceptance criteria:** Household members can review the same shared ledger and categorize/edit permitted items. Every result is household-scoped and edits are attributable.
 
-## HF-08 — Financial classifications and split correctness
+## HF-08 — Transfer and refund correctness
 
-**As a household member,** I want transfers, refunds, splits, and mortgage components represented correctly so monthly spending is not double-counted or misleading.
+**As a household member,** I want transfers and refunds represented correctly so monthly spending is not double-counted or misleading.
 
-**Demonstrable deliverable:** A fixture month demonstrates correct totals for ordinary purchases, card payment, transfer pair, linked/unlinked refund, split purchase, and mortgage payment.
+**Demonstrable deliverable:** A fixture month demonstrates correct treatment of ordinary purchases, a credit-card payment, a transfer pair, and linked/unlinked refunds.
 
-**Complexity:** 8 points  
+Complexity estimate: 5 points.
 **Dependencies:** HF-07
 
 Tasks:
 
-- [ ] Define and document amount sign convention and separate account transaction amount from category allocations.
-- [ ] Add split allocation editing; validate allocation sums exactly to the parent transaction amount in minor units.
-- [ ] Add transfer matching and explicit user confirmation/rejection; exclude confirmed transfers from income and spending.
-- [ ] Ensure credit-card purchases count once as expenses while card payments are transfers.
-- [ ] Add refund linking to original purchase and net linked refunds against the original category; route unmatched refunds to review.
-- [ ] Add mortgage allocation types for principal, interest, escrow, and fees; keep unknown components explicitly unallocated.
-- [ ] Add service-level invariants and database transaction boundaries to prevent partially saved splits or links.
-- [ ] Add audit history for classification changes, links, splits, and exclusions.
-- [ ] **Verification:** Add unit and database integration tests for zero/negative/rounding cases, split sum mismatch, one-sided transfer, reversed transfer match, duplicate card payment, partial/full refund, unmatched refund, and mortgage components.
+- [x] Define and document the statement amount sign convention.
+- [x] Add transfer matching and explicit user confirmation/rejection; exclude confirmed transfers from income and spending.
+- [x] Ensure credit-card purchases count once as expenses while card payments are transfers.
+- [x] Add refund linking to original purchase and net linked refunds against the original category; route unmatched refunds to review.
+- [x] Add service-level invariants and database transaction boundaries to prevent partially saved links.
+- [x] Add audit history for classification changes, links, and exclusions.
+- [ ] **Verification:** Add unit and database integration tests for one-sided transfers, reversed transfer matches, duplicate card payments, partial/full refunds, and unmatched refunds.
 
-**Acceptance criteria:** The same financial event is never counted twice. Totals follow PRD treatment. Split sums reconcile exactly. Unknown loan-payment breakdowns are visibly unallocated.
+**Deferred from the current MVP:** Splitting purchases and breaking mortgage payments into principal, interest, escrow, and fees. Mortgage transactions can be categorized as one expense.
+
+**Acceptance criteria:** The same financial event is never counted twice. Transfers are confirmed by a household member; linked refunds reduce the original category, and unmatched refunds remain for review.
 
 ## HF-09 — Shared monthly budget and dashboard
 

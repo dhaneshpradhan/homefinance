@@ -71,15 +71,31 @@ function validIso(year: number, month: number, day: number): string | null {
 }
 
 function findPeriodEndDate(text: string): string | null {
+  const parseFullDate = (value: string): string | null => {
+    const numeric = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|20\d{2})$/.exec(value.trim())
+    if (numeric) {
+      const rawYear = Number(numeric[3])
+      return validIso(rawYear < 100 ? 2000 + rawYear : rawYear, Number(numeric[1]), Number(numeric[2]))
+    }
+    const named = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(20\d{2})$/i.exec(value.trim())
+    return named ? validIso(Number(named[3]), monthNumber(named[1]), Number(named[2])) : null
+  }
+  const statementRange = /opening\s*\/\s*closing\s+date\s+((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})\s*(?:-|–|to)\s*((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})/i.exec(text)
+  if (statementRange) {
+    const start = parseFullDate(statementRange[1])
+    const end = parseFullDate(statementRange[2])
+    if (start && end) return end >= start ? end : start
+  }
   const dates: string[] = []
   const named = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(20\d{2})\b/gi
   for (const match of text.matchAll(named)) {
     const date = validIso(Number(match[3]), monthNumber(match[1]), Number(match[2]))
     if (date) dates.push(date)
   }
-  const numeric = /\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/g
+  const numeric = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{2}|20\d{2})\b/g
   for (const match of text.matchAll(numeric)) {
-    const date = validIso(Number(match[3]), Number(match[1]), Number(match[2]))
+    const rawYear = Number(match[3])
+    const date = validIso(rawYear < 100 ? 2000 + rawYear : rawYear, Number(match[1]), Number(match[2]))
     if (date) dates.push(date)
   }
   return dates.sort().at(-1) ?? null
@@ -123,9 +139,9 @@ function amountMinor(raw: string): number | null {
     negative = true
     text = text.slice(1)
   } else if (text.startsWith('+')) text = text.slice(1)
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text)
-  if (!match) return null
-  const cents = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0')
+  const match = /^(\d+)?(?:\.(\d{1,2}))?$/.exec(text)
+  if (!match || (!match[1] && !match[2])) return null
+  const cents = BigInt(match[1] || '0') * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0')
   const amount = Number(negative ? -cents : cents)
   return Number.isSafeInteger(amount) ? amount : null
 }
@@ -139,19 +155,35 @@ function parsePageRows(lines: TextLine[], page: number, periodEndDate: string | 
   skippedCount: number
   foundTable: boolean
 } {
-  const headerIndex = lines.findIndex((line) => {
+  const singleLineHeaderIndex = lines.findIndex((line) => {
     const text = lineText(line).toUpperCase()
     return /\bDATE\b/.test(text) && /DESCRIPTION|TRANSACTION/.test(text) && /\bAMOUNT\b/.test(text)
   })
+  const splitHeaderIndex = lines.findIndex((line, index) => {
+    const firstLine = lineText(line).toUpperCase()
+    const secondLine = lineText(lines[index + 1] ?? { y: 0, items: [] }).toUpperCase()
+    return /\bDATE\s+OF\b/.test(firstLine)
+      && /\bTRANSACTION\b/.test(secondLine)
+      && /DESCRIPTION|MERCHANT NAME/.test(secondLine)
+      && /\$?\s*AMOUNT/.test(secondLine)
+  })
+  const splitHeader = singleLineHeaderIndex < 0 && splitHeaderIndex >= 0
+  const headerIndex = splitHeader ? splitHeaderIndex : singleLineHeaderIndex
   if (headerIndex < 0) return { rows: [], skippedCount: 0, foundTable: false }
-  const header = lines[headerIndex]
-  const dateHeader = findColumn(header, /^DATE$/i)
-  const descriptionHeader = findColumn(header, /DESCRIPTION|TRANSACTION/i)
-  const amountHeader = findColumn(header, /^AMOUNT$/i)
+  const header = lines[headerIndex + (splitHeader ? 1 : 0)]
+  const dateHeader = splitHeader
+    ? findColumn(lines[headerIndex], /DATE\s+OF/i)
+    : findColumn(header, /^DATE$/i)
+  const descriptionHeader = findColumn(header, splitHeader ? /DESCRIPTION|MERCHANT NAME/i : /DESCRIPTION|TRANSACTION/i)
+  const amountHeader = findColumn(header, /\$?\s*AMOUNT/i)
   const balanceHeader = findColumn(header, /^BALANCE$/i)
   const categoryHeader = findColumn(header, /^CATEGORY$/i)
   if (!dateHeader || !descriptionHeader || !amountHeader) return { rows: [], skippedCount: 0, foundTable: false }
   const descriptionEnd = categoryHeader?.x ?? amountHeader.x - 45
+  // Some card issuers center the long merchant heading over the column, while
+  // row text begins much farther left. For the two-line "Date of Transaction"
+  // header, use the gap after the date column as the merchant-text boundary.
+  const descriptionStart = splitHeader ? dateHeader.x + 58 : descriptionHeader.x - 4
   const amountStart = categoryHeader ? categoryHeader.x + 20 : amountHeader.x - 45
   const amountEnd = balanceHeader?.x ?? Number.POSITIVE_INFINITY
   const rows: ExtractedStatementRow[] = []
@@ -160,21 +192,21 @@ function parsePageRows(lines: TextLine[], page: number, periodEndDate: string | 
   let activeRow: ExtractedStatementRow | null = null
   const datePattern = /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)$/i
 
-  for (const line of lines.slice(headerIndex + 1)) {
+  for (const line of lines.slice(headerIndex + (splitHeader ? 2 : 1))) {
     const text = lineText(line)
     if (/^ending balance\b/i.test(text) || /^closing balance\b/i.test(text)) {
       if (activeRow) rows.push(activeRow)
       activeRow = null
       continue
     }
-    const dateItem = line.items.find((item) => item.x < descriptionHeader.x + 8 && datePattern.test(item.text.trim()))
+    const dateItem = line.items.find((item) => item.x < descriptionStart && datePattern.test(item.text.trim()))
     if (dateItem) {
       rowNumber += 1
       if (activeRow) rows.push(activeRow)
       const rawDate = dateItem.text.trim()
       const date = transactionDate(rawDate, periodEndDate)
       const description = line.items
-        .filter((item) => item.x >= descriptionHeader.x - 4 && item.x < descriptionEnd - 3)
+        .filter((item) => item.x >= descriptionStart && item.x < descriptionEnd - 3)
         .map((item) => item.text.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
       const amountText = line.items
         .filter((item) => item.x >= amountStart && item.x < amountEnd - 20)
@@ -190,9 +222,9 @@ function parsePageRows(lines: TextLine[], page: number, periodEndDate: string | 
         : !description ? 'Transaction description could not be read.'
           : amount === null ? 'No transaction amount was detected in this statement row.' : null
       activeRow = { page, rowNumber, date, description, amountMinor: amount, repeatedInFile: false, issue }
-    } else if (activeRow && !activeRow.issue && line.items.some((item) => item.x >= descriptionHeader.x - 4 && item.x < descriptionEnd - 3)) {
+    } else if (activeRow && !activeRow.issue && line.items.some((item) => item.x >= descriptionStart && item.x < descriptionEnd - 3)) {
       const continuation = line.items
-        .filter((item) => item.x >= descriptionHeader.x - 4 && item.x < descriptionEnd - 3)
+        .filter((item) => item.x >= descriptionStart && item.x < descriptionEnd - 3)
         .map((item) => item.text.trim()).filter(Boolean).join(' ').trim()
       if (continuation && !/^(beginning|ending|opening|closing) balance$/i.test(continuation)) {
         activeRow.description = `${activeRow.description} ${continuation}`.trim().slice(0, 500)

@@ -223,16 +223,24 @@ router.post('/', async (request, response) => {
     }
 
     const selectedCategoryIds = [...new Set(rows.map((row) => row.categoryId).filter((id): id is string => Boolean(id)))]
+    const categoryTypeById = new Map<string, 'expense' | 'income' | 'transfer'>()
     if (selectedCategoryIds.length) {
       const categoryPlaceholders = selectedCategoryIds.map(() => '?').join(',')
-      const [categories] = await connection.execute<(RowDataPacket & { id: string })[]>(
-        `SELECT id FROM household_categories
+      const [categories] = await connection.execute<(RowDataPacket & { id: string; categoryType: 'expense' | 'income' | 'transfer' })[]>(
+        `SELECT id, category_type AS categoryType FROM household_categories
          WHERE household_id = ? AND archived_at IS NULL AND id IN (${categoryPlaceholders})`,
         [householdId, ...selectedCategoryIds],
       )
-      if (categories.length !== selectedCategoryIds.length) {
+      if (categories.length !== selectedCategoryIds.length || categories.some((category) => category.categoryType === 'transfer')) {
         await connection.rollback()
-        return response.status(400).json({ error: 'Choose active categories from this household before importing' })
+        return response.status(400).json({ error: 'Choose active expense or income categories from this household before importing' })
+      }
+      categories.forEach((category) => categoryTypeById.set(category.id, category.categoryType))
+      for (const row of rows) {
+        if (row.categoryId && !categoryTypeById.has(row.categoryId)) {
+          await connection.rollback()
+          return response.status(400).json({ error: 'Choose active expense or income categories from this household before importing' })
+        }
       }
     }
 
@@ -274,18 +282,20 @@ router.post('/', async (request, response) => {
     )
     for (let start = 0; start < rows.length; start += 200) {
       const chunk = rows.slice(start, start + 200)
-      const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')
+      const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')
       const parameters: Array<string | number | null> = []
       chunk.forEach((row, offset) => {
+        const categoryType = row.categoryId ? categoryTypeById.get(row.categoryId) : null
+        const financialType = categoryType === 'expense' || categoryType === 'income' ? categoryType : 'unclassified'
         parameters.push(randomUUID(), householdId, accountId, batchId, row.sourceRowKey,
           row.page, row.rowNumber, row.date, row.description, row.amountMinor,
-          row.categoryId, currency, fingerprints[start + offset])
+          row.categoryId, financialType, currency, fingerprints[start + offset])
       })
       await connection.execute(
         `INSERT INTO household_transactions
            (id, household_id, account_id, import_batch_id, source_row_key, source_page,
             source_row_number, transaction_date, description, signed_amount_minor, category_id,
-            currency, normalized_fingerprint)
+            financial_type, currency, normalized_fingerprint)
          VALUES ${values}`,
         parameters,
       )
