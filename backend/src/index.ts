@@ -6,12 +6,15 @@ import { auth } from './auth/auth.js'
 import { requireAuthenticated } from './auth/middleware.js'
 import { getDatabasePool } from './db/pool.js'
 import { householdApiRouter } from './households/routes.js'
+import { securityHeaders } from './security-headers.js'
+import { safeRequestErrorHandler } from './request-error-handler.js'
 
 const app = express()
 const port = Number(process.env.PORT ?? 3001)
 const host = process.env.HOST ?? '127.0.0.1'
 
 app.disable('x-powered-by')
+app.use(securityHeaders)
 
 // Better Auth must receive the raw request stream before JSON body parsing.
 app.all('/api/auth/*splat', toNodeHandler(auth))
@@ -90,6 +93,9 @@ app.post('/api/onboarding/household', requireAuthenticated, async (request, resp
 
 // Household data and invitations pass authentication and membership guards in their router.
 app.use('/api', householdApiRouter)
+
+app.use((_request, response) => response.status(404).json({ error: 'Not found' }))
+app.use(safeRequestErrorHandler)
 
 app.listen(port, host, () => {
   console.log(`HomeFinance API listening at http://${host}:${port}`)

@@ -5,6 +5,7 @@ import { twoFactor } from 'better-auth/plugins'
 import type { RowDataPacket } from 'mysql2'
 import { getDatabasePool } from '../db/pool.js'
 import { isEmailDeliveryConfigured, sendVerificationEmail } from '../email/brevo.js'
+import { getAuthRuntimeConfig } from './runtime-config.js'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]
@@ -12,7 +13,7 @@ function requiredEnv(name: string): string {
   return value
 }
 
-const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173'
+const runtimeConfig = getAuthRuntimeConfig()
 
 function matchesSecret(provided: string | null, expected: string): boolean {
   if (!provided) return false
@@ -23,10 +24,10 @@ function matchesSecret(provided: string | null, expected: string): boolean {
 
 export const auth = betterAuth({
   appName: 'HomeFinance',
-  baseURL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3001',
+  baseURL: runtimeConfig.baseURL,
   secret: requiredEnv('BETTER_AUTH_SECRET'),
   database: getDatabasePool(),
-  trustedOrigins: [frontendOrigin],
+  trustedOrigins: [runtimeConfig.frontendOrigin],
   user: {
     modelName: 'app_users',
     fields: {
@@ -86,14 +87,19 @@ export const auth = betterAuth({
     sendVerificationEmail: async ({ user, url }) => {
       if (isEmailDeliveryConfigured()) return sendVerificationEmail(user.email, url)
       if (process.env.NODE_ENV === 'production') throw new Error('Email delivery is not configured')
-      // Local-only convenience when no transactional email credentials are configured.
-      console.info(`HomeFinance local verification link for ${user.email}: ${url}`)
+      // Do not place bearer verification links or user email addresses in logs.
+      console.info('HomeFinance local verification email is not configured; no verification link was logged.')
     },
   },
   rateLimit: {
     enabled: true,
   },
   advanced: {
+    useSecureCookies: runtimeConfig.useSecureCookies,
+    defaultCookieAttributes: {
+      httpOnly: true,
+      sameSite: 'lax',
+    },
     database: {
       generateId: 'uuid',
     },

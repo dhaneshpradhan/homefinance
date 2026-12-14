@@ -2,7 +2,7 @@
 
 **Purpose:** Track implementation from setup through a secure monthly-review release.  
 **Source of truth:** `PRD.md` is the product requirements baseline.  
-**Status:** HF-09 and HF-11 code is implemented; their verification tasks remain open. HF-10 is deferred. HF-11 is in-app spending insights; Excel export is deferred.
+**Status:** HF-09 and HF-11 code is implemented; their verification tasks remain open. HF-12 source review and local checks are underway; hosting and restore gates remain open. HF-10 is deferred. HF-11 is in-app spending insights; Excel export is deferred.
 **Stack:** React + TypeScript, Node.js, MySQL/MariaDB; initial hosting target is Hostinger Premium at `finance.dhanesh.org`.
 
 This backlog is organized as demonstrable stories. Each task is a checkbox so work can be tracked in GitHub Issues/Projects or in this file. Estimates are relative complexity points, not elapsed time or a cost quote. They help show where the work is concentrated; refine them after the first story.
@@ -294,16 +294,16 @@ Tasks:
 
 Tasks:
 
-- [ ] Review the PRD security requirements against implemented routes, APIs, database access, invitation flow, and file handling.
+- [x] Review the PRD security requirements against implemented routes, APIs, database access, invitation flow, and file handling; record findings in `SECURITY_READINESS.md`.
 - [ ] Run a multi-household authorization matrix for read, create, update, invitation, and member-removal actions.
 - [ ] Verify HTTPS, secure cookies, CSRF protections, CORS policy, security headers, no-store responses, and production error handling.
 - [ ] Verify secrets do not appear in Git history, build artifacts, logs, or frontend assets; rotate any secret exposed during development.
 - [ ] Verify MFA secret encryption/key location, recovery-code handling, and session revocation behavior.
-- [ ] Verify PDF files remain in the browser, parser size/page limits are enforced, and extracted transaction data stays household-scoped.
+- [x] Verify PDF files remain in the browser, parser size/page limits are enforced, and extracted transaction data stays household-scoped.
 - [ ] Confirm Hostinger at-rest encryption and backup coverage for this plan; document provider-managed controls separately from app controls.
 - [ ] Configure backup cadence and create an independent encrypted backup if required by the agreed recovery plan.
 - [ ] Perform a restore exercise into a non-production environment and record the result.
-- [ ] Run dependency and secret scanning; triage high-severity findings before release.
+- [ ] Run dedicated dependency and secret scanning; triage findings before release. (Local npm audit and limited repository-history pattern scan are recorded in `SECURITY_READINESS.md`.)
 - [ ] Complete end-to-end acceptance using synthetic data only; keep real bank exports out of GitHub, issue trackers, logs, and test fixtures.
 - [ ] **Verification:** Capture pass/fail evidence for cross-household isolation, PDF parsing limits, dashboard data privacy, MFA recovery, backup restore, and mobile/browser usability.
 
