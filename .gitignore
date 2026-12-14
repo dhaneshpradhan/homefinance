@@ -6,4 +6,5 @@ dist/
 build/
 .next/
 coverage/
+/backend/public/
 .DS_Store

@@ -1,0 +1,12 @@
+{
+  "name": "homefinance-deployment",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "npm --prefix frontend ci && npm --prefix frontend run build && npm --prefix backend ci && npm --prefix backend run build && node scripts/copy-frontend.mjs",
+    "start": "npm --prefix backend start"
+  }
+}

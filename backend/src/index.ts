@@ -1,5 +1,7 @@
 import express from 'express'
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { toNodeHandler } from 'better-auth/node'
 import type { RowDataPacket } from 'mysql2'
 import { auth } from './auth/auth.js'
@@ -11,7 +13,7 @@ import { safeRequestErrorHandler } from './request-error-handler.js'
 
 const app = express()
 const port = Number(process.env.PORT ?? 3001)
-const host = process.env.HOST ?? '127.0.0.1'
+const host = process.env.HOST ?? '0.0.0.0'
 
 app.disable('x-powered-by')
 app.use(securityHeaders)
@@ -93,6 +95,14 @@ app.post('/api/onboarding/household', requireAuthenticated, async (request, resp
 
 // Household data and invitations pass authentication and membership guards in their router.
 app.use('/api', householdApiRouter)
+
+const frontendDirectory = fileURLToPath(new URL('../public/', import.meta.url))
+// Unknown API paths stay JSON 404s; other GET routes fall back to the React app for SPA routing.
+app.use('/api', (_request, response) => response.status(404).json({ error: 'Not found' }))
+app.use(express.static(frontendDirectory, { dotfiles: 'deny', index: false }))
+app.get('/{*path}', (_request, response) => {
+  response.sendFile(resolve(frontendDirectory, 'index.html'))
+})
 
 app.use((_request, response) => response.status(404).json({ error: 'Not found' }))
 app.use(safeRequestErrorHandler)
