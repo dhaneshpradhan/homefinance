@@ -41,6 +41,12 @@
   gap: 1rem;
 }
 
+.session-status { color: #40534a; font-size: 0.85rem; font-weight: 650; }
+.topbar-button { padding: 0.55rem 0.8rem; border: 1px solid #cbd8d0; border-radius: 0.55rem; background: #fff; color: #1e6d4d; font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer; }
+.topbar-button:hover:not(:disabled) { background: #edf3ef; }
+.topbar-button:disabled { cursor: wait; opacity: 0.65; }
+.topbar-message { margin: 0.5rem 0 0; }
+
 .sign-in-link,
 .back-link {
   color: #1e6d4d;
@@ -606,6 +612,12 @@ h1 {
   .monthly-budget-heading { align-items: flex-start; flex-direction: column; }
   .budget-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .budget-table { min-width: 760px; }
+}
+
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; padding: 0.75rem 0; }
+  .topbar-actions { flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+  .session-status { font-size: 0.78rem; }
 }
 @media (max-width: 480px) {
   .budget-summary-grid { grid-template-columns: 1fr 1fr; }

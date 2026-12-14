@@ -114,7 +114,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - **FR-24 (P0):** Uncategorized, duplicate-suspected, and otherwise review-needed items are visible and actionable.
 - **FR-25 (P1, deferred):** Members can set a month to open, in review, or complete, with shared review notes. This feature is deferred from the current implementation sequence.
 - **FR-26 (P1):** The in-app overview visualizes reviewed monthly spending by expense category and compares each category with its budget.
-- **FR-27 (P1):** The in-app overview shows a monthly spending trend across the latest six calendar months; all chart totals reconcile with the transaction and budget summaries.
+- **FR-27 (P1):** The in-app overview shows per-category net spending trends across all calendar months covered by imported household transactions, including empty months between the first and latest transaction months. Members can choose one expense category or view all categories together. The trends are independent of the selected review month. Transfers are excluded, linked refunds reduce spending in the month they post, and transactions in unsupported currencies are excluded. Values reconcile with the transaction and budget summaries.
 - **Deferred from the current sequence:** Monthly Excel workbook export. The app should provide useful insights in the UI first; spreadsheet export can be reconsidered later.
 
 ## 8. Data and financial rules
@@ -171,7 +171,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - No unauthenticated or non-member request can retrieve transaction, budget, import, or report data.
 - A supported text-based PDF can be previewed and imported with row counts and amounts reconcilable to the source.
 - Duplicate handling and financial classifications prevent double-counting transfers, card payments, refunds, and split transactions.
-- Dashboard totals and visualized category/monthly trend values reconcile with the transaction allocations for a selected month.
+- Dashboard totals and visualized category/monthly trend values reconcile with transaction allocations and the financial rules.
 - Original PDFs are processed in the browser and are never transmitted to or retained by HomeFinance.
 - Household members can complete a month review without maintaining a separate shared spreadsheet for the same workflow.
 
@@ -182,7 +182,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 3. **PDF statement import** — supported PDF samples are parsed locally, previewed, reconciled, and imported end to end.
 4. **Transaction review** — categorized transactions, splits, transfer/refund treatment, and review notes demonstrated on sample data.
 5. **Shared budget and monthly dashboard** — category budgets, actuals, variance, and review-needed counts demonstrated for a month.
-6. **In-app spending insights** — category spending and a six-month trend displayed accessibly, with chart totals reconciling to the monthly ledger.
+6. **In-app spending insights** — selected-month category spending plus per-category trends across all available statement months, including an all-categories comparison view, with chart totals reconciling to the monthly ledger.
 7. **Security and release readiness** — verified access boundaries, upload handling, MFA recovery, HTTPS, backup/restore procedure, and a release candidate demonstrated.
 
 ## 14. Assumptions and decisions to confirm during implementation

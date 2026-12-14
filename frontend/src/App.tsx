@@ -38,12 +38,6 @@ const sections: Section[] = [
     description: 'Set household category targets and compare them with reviewed spending.',
   },
   {
-    path: '/reports',
-    label: 'Reports',
-    title: 'Monthly reports',
-    description: 'Download an Excel workbook for a completed monthly review.',
-  },
-  {
     path: '/household',
     label: 'Household settings',
     title: 'Household settings',
@@ -108,7 +102,26 @@ function safeNextRoute(value: string | null): string {
 function AppLayout() {
   const apiStatus = useApiStatus()
   const location = useLocation()
+  const navigate = useNavigate()
+  const [sessionUser, setSessionUser] = useState<{ email?: string; name?: string } | null>(null)
+  const [sessionStatus, setSessionStatus] = useState<'checking' | 'signed-in' | 'signed-out'>('checking')
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutMessage, setSignOutMessage] = useState('')
   const [householdSetupAvailable, setHouseholdSetupAvailable] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    getCurrentUser()
+      .then((user) => {
+        if (!active) return
+        setSessionUser(user ? { email: user.email, name: user.name } : null)
+        setSessionStatus(user ? 'signed-in' : 'signed-out')
+      })
+      .catch(() => {
+        if (active) setSessionStatus('signed-out')
+      })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -124,6 +137,22 @@ function AppLayout() {
     return () => { active = false }
   }, [location.pathname])
 
+  async function handleSignOut() {
+    setSigningOut(true)
+    setSignOutMessage('')
+    try {
+      const response = await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include' })
+      if (!response.ok) throw new Error(await responseError(response, 'Sign out failed. Please try again.'))
+      setSessionUser(null)
+      setSessionStatus('signed-out')
+      navigate('/sign-in', { replace: true })
+    } catch (error) {
+      setSignOutMessage(error instanceof Error ? error.message : 'Sign out failed. Please try again.')
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -132,12 +161,18 @@ function AppLayout() {
           <span>HomeFinance</span>
         </Link>
         <div className="topbar-actions">
-          <ApiIndicator status={apiStatus} />
-          <Link className="sign-in-link" to="/security/setup">Security</Link>
-          <Link className="sign-in-link" to="/sign-in">Sign in</Link>
-          <Link className="sign-in-link" to="/create-account">First-time setup</Link>
+          {sessionStatus === 'checking' ? <span className="session-status" role="status">Checking sign-in…</span> : sessionStatus === 'signed-in' ? <>
+            <span className="session-status">Signed in{sessionUser?.name ? ` as ${sessionUser.name}` : sessionUser?.email ? ` as ${sessionUser.email}` : ''}</span>
+            <Link className="sign-in-link" to="/security/setup">Security</Link>
+            <button className="topbar-button" type="button" onClick={() => void handleSignOut()} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+          </> : <>
+            <ApiIndicator status={apiStatus} />
+            <Link className="sign-in-link" to="/sign-in">Sign in</Link>
+            <Link className="sign-in-link" to="/create-account">First-time setup</Link>
+          </>}
         </div>
       </header>
+      {signOutMessage && <p className="form-message topbar-message" role="alert">{signOutMessage}</p>}
 
       <div className="app-layout">
         <nav className="side-nav" aria-label="Main navigation">

@@ -2,7 +2,7 @@
 
 **Purpose:** Track implementation from setup through a secure monthly-review release.  
 **Source of truth:** `PRD.md` is the product requirements baseline.  
-**Status:** HF-09 code is implemented; its verification task remains open. HF-10 is deferred. HF-11 is now in-app spending insights; Excel export is deferred.
+**Status:** HF-09 and HF-11 code is implemented; their verification tasks remain open. HF-10 is deferred. HF-11 is in-app spending insights; Excel export is deferred.
 **Stack:** React + TypeScript, Node.js, MySQL/MariaDB; initial hosting target is Hostinger Premium at `finance.dhanesh.org`.
 
 This backlog is organized as demonstrable stories. Each task is a checkbox so work can be tracked in GitHub Issues/Projects or in this file. Estimates are relative complexity points, not elapsed time or a cost quote. They help show where the work is concentrated; refine them after the first story.
@@ -263,18 +263,18 @@ Tasks:
 
 **As a household member,** I want visual summaries of reviewed spending so I can spot category patterns and changes over time without exporting a workbook.
 
-**Demonstrable deliverable:** The Overview shows an accessible selected-month category spending visualization and a six-month spending trend whose values reconcile with the monthly budget and transaction data.
+**Demonstrable deliverable:** The Overview shows selected-month spending by category and per-category trends across all available statement months. Members can compare all categories together or focus on one category; trend history is independent of the selected review month. Values reconcile with the monthly budget and transaction data.
 
 **Complexity:** 5 points  
 **Dependencies:** HF-08, HF-09
 
 Tasks:
 
-- [ ] Provide household-authorized summary data for the selected month and latest six calendar months, using the existing financial rules.
-- [ ] Show reviewed net spending by expense category for the selected month, with budget context where a target exists.
-- [ ] Show a six-month net spending trend; exclude transfers, apply linked refunds in the month they post, and exclude currencies that cannot be converted to the household reporting currency.
+- [x] Provide household-authorized summary data for the selected month and all available statement months, using the existing financial rules.
+- [x] Show reviewed net spending by expense category for the selected month, with budget context where a target exists.
+- [x] Show per-category net spending trends across all available months and an all-categories comparison option; exclude transfers, apply linked refunds in the month they post, and exclude currencies that cannot be converted to the household reporting currency.
 - [ ] Keep chart values and labels accessible without relying on color alone; provide a table or text alternative for screen readers and small screens.
-- [ ] Add empty and partial-data states for months without transactions, budgets, or enough history for a trend.
+- [x] Add empty and partial-data states for months without transactions, budgets, or enough history for a trend.
 - [ ] **Verification:** Compare chart values with monthly API totals and transaction-ledger fixtures; check refunds, transfers, currencies, empty months, keyboard access, and narrow screens.
 
 **Acceptance criteria:** Household members see useful in-app spending patterns. Visualized totals reconcile with the budget/dashboard and follow the same transfer, refund, review-status, and currency rules.
