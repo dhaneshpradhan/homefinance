@@ -8,6 +8,8 @@ import { isEmailDeliveryConfigured, sendHouseholdInvitation } from '../email/bre
 import { householdImportRouter } from '../imports/routes.js'
 import { householdReviewRouter } from './review-routes.js'
 import { householdFinancialRouter } from './financial-routes.js'
+import { householdBudgetRouter } from './budget-routes.js'
+import { householdAnalyticsRouter } from './analytics-routes.js'
 
 type HouseholdRow = RowDataPacket & {
   id: string
@@ -52,6 +54,8 @@ const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 household.use('/imports', householdImportRouter)
 household.use('/', householdReviewRouter)
 household.use('/', householdFinancialRouter)
+household.use('/', householdBudgetRouter)
+household.use('/', householdAnalyticsRouter)
 
 function originAllowed(request: Request): boolean {
   return request.get('origin') === (process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173')

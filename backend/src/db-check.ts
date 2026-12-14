@@ -23,6 +23,8 @@ const expectedTables = [
   'household_transaction_transfers',
   'household_transfer_dismissals',
   'household_transaction_refunds',
+  'household_monthly_budgets',
+  'household_budget_allocations',
 ]
 const expectedMigrations = [
   '0001_household_foundation',
@@ -32,6 +34,7 @@ const expectedMigrations = [
   '0005_statement_imports',
   '0006_transaction_review',
   '0007_financial_classifications',
+  '0008_monthly_budgets',
 ]
 
 try {
@@ -51,7 +54,7 @@ try {
     if (missingTables.length) console.error(`Missing tables: ${missingTables.join(', ')}`)
     process.exitCode = 1
   } else {
-    console.log('Database connection succeeded; household, Better Auth, onboarding, invitations, imports, transaction review, and financial classification migrations are present.')
+    console.log('Database connection succeeded; household, Better Auth, onboarding, invitations, imports, transaction review, financial classification, and monthly budget migrations are present.')
   }
 } catch (error) {
   console.error('HomeFinance database check failed.')

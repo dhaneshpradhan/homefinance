@@ -169,7 +169,11 @@ function AppLayout() {
                     ? <ImportsPage apiStatus={apiStatus} />
                     : section.path === '/transactions'
                       ? <TransactionsPage />
-                    : <SectionPage section={section} apiStatus={apiStatus} />}
+                      : section.path === '/overview'
+                        ? <MonthlyBudgetPage mode="overview" />
+                        : section.path === '/budget'
+                          ? <MonthlyBudgetPage mode="budget" />
+                          : <SectionPage section={section} apiStatus={apiStatus} />}
               />
             ))}
             <Route path="/" element={<Navigate to="/overview" replace />} />
@@ -655,6 +659,311 @@ function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
         </>
       )}
       {message && <p className="form-message" role="status">{message}</p>}
+    </section>
+  )
+}
+
+type MonthlyBudgetCategory = {
+  id: string
+  name: string
+  archivedAt: string | null
+  editable: boolean
+  budgetMinor: number | null
+  actualMinor: number
+  remainingMinor: number | null
+  reviewNeededCount: number
+}
+type MonthlyBudgetSnapshot = {
+  month: string
+  currency: string
+  budgetExists: boolean
+  version: number
+  hasTransactions: boolean
+  transactionCount: number
+  unsupportedCurrencyCount: number
+  totals: { budgetMinor: number | null; actualMinor: number; remainingMinor: number | null; reviewNeededCount: number; uncategorizedCount: number }
+  categories: MonthlyBudgetCategory[]
+}
+type CategoryTrend = {
+  fromMonth: string | null
+  toMonth: string | null
+  currency: string
+  months: string[]
+  totals: { month: string; amountMinor: number }[]
+  categories: { id: string; name: string; amounts: { month: string; amountMinor: number }[] }[]
+}
+
+function monthLabel(month: string, style: 'short' | 'long' = 'short'): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return new Intl.DateTimeFormat(undefined, { month: style, ...(style === 'short' ? {} : { year: 'numeric' }), timeZone: 'UTC' })
+    .format(new Date(Date.UTC(year, monthNumber - 1, 1)))
+}
+
+function CategoryTrendPanel({ householdId }: { householdId: string }) {
+  const allCategoriesOption = '__all_categories__'
+  const lineColors = ['#27805b', '#4267b2', '#b85a43', '#8056a8', '#bf861c', '#247d8a', '#a04471', '#687d3e']
+  const [trend, setTrend] = useState<CategoryTrend | null>(null)
+  const [selectedCategoryId, setSelectedCategoryId] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const response = await fetch(`/api/households/${householdId}/analytics/category-trends`, { credentials: 'include' })
+        if (!response.ok) throw new Error(await responseError(response, 'Spending trends could not be loaded.'))
+        const data = await response.json() as CategoryTrend
+        if (active) {
+          setTrend(data)
+          setSelectedCategoryId((selected) => data.categories.some((category) => category.id === selected)
+            ? selected
+            : data.categories.find((category) => category.amounts.some((amount) => amount.amountMinor !== 0))?.id
+              ?? data.categories[0]?.id ?? '')
+          setError('')
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Spending trends could not be loaded.')
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [householdId])
+
+  const allCategories = selectedCategoryId === allCategoriesOption
+  const category = trend?.categories.find((item) => item.id === selectedCategoryId)
+  const displayedCategories = allCategories
+    ? trend?.categories.filter((item) => item.amounts.some((amount) => amount.amountMinor !== 0)) ?? []
+    : category ? [category] : []
+  const values = displayedCategories.flatMap((item) => item.amounts.map((amount) => amount.amountMinor))
+  const max = Math.max(100, ...values)
+  const min = Math.min(0, ...values)
+  const width = Math.max(640, (trend?.months.length ?? 0) * 104 + 92)
+  const pointsByCategory = displayedCategories.map((item, categoryIndex) => ({
+    category: item,
+    color: lineColors[categoryIndex % lineColors.length],
+    points: item.amounts.map((itemAmount, index) => ({
+      x: trend && trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326,
+      y: 224 - ((itemAmount.amountMinor - min) / (max - min)) * 178,
+      amount: itemAmount.amountMinor,
+      month: itemAmount.month,
+    })),
+  }))
+  const money = (amountMinor: number) => new Intl.NumberFormat(undefined, {
+    style: 'currency', currency: trend?.currency ?? 'USD', maximumFractionDigits: 0,
+  }).format(amountMinor / 100)
+
+  return (
+    <section className="insight-card trend-insight-card" aria-labelledby="category-trend-title">
+      <div className="review-section-heading insight-heading">
+        <div><h2 id="category-trend-title">Category trend</h2><p>All available months · independent of the review month</p></div>
+        {trend && trend.categories.length > 0 && <label className="trend-category-picker"><span className="sr-only">Choose category trends to display</span><select value={selectedCategoryId} onChange={(event) => setSelectedCategoryId(event.target.value)}><option value={allCategoriesOption}>All categories</option>{trend.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+      </div>
+      {error ? <p className="chart-empty" role="status">{error}</p> : !trend ? <p className="chart-empty" role="status">Loading category trends…</p> : displayedCategories.length === 0 || trend.months.length === 0 ? <p className="chart-empty">Import and review categorized transactions to build category trends.</p> : <>
+        <div className="trend-chart-scroll"><svg className="trend-chart" style={{ width: `${width}px` }} viewBox={`0 0 ${width} 270`} role="img" aria-label={allCategories ? 'All household category spending trends across all available months' : `${category?.name} monthly spending trend across all available months`}>
+          {[0, 1, 2, 3].map((line) => {
+            const y = 46 + line * 58
+            const axisValue = min + ((max - min) * (3 - line)) / 3
+            return <g key={line}><line x1="50" x2={width - 20} y1={y} y2={y} className="trend-gridline" /><text x="42" y={y + 4} textAnchor="end" className="trend-axis-label">{money(Math.round(axisValue))}</text></g>
+          })}
+          {pointsByCategory.map(({ category: item, color, points }) => <g key={item.id}>
+            {points.length > 1 && <polyline className="trend-line" style={{ stroke: color }} points={points.map((point) => `${point.x},${point.y}`).join(' ')} />}
+            {points.map((point) => <circle key={point.month} className="trend-point" style={{ stroke: color }} cx={point.x} cy={point.y} r={allCategories ? 4 : 5}>
+              <title>{`${item.name} · ${monthLabel(point.month, 'long')}: ${money(point.amount)}`}</title>
+            </circle>)}
+          </g>)}
+          {trend.months.map((month, index) => {
+            const x = trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326
+            const amount = category?.amounts[index]?.amountMinor ?? 0
+            return <g key={month}><text className="trend-value-label" x={x} y={(pointsByCategory[0]?.points[index]?.y ?? 224) - 12} textAnchor="middle">{!allCategories ? money(amount) : ''}</text><text className="trend-axis-label" x={x} y="253" textAnchor="middle">{monthLabel(month)}</text></g>
+          })}
+        </svg></div>
+        {allCategories && <ul className="trend-legend" aria-label="Category legend">{pointsByCategory.map(({ category: item, color }) => <li key={item.id}><span className="trend-legend-swatch" style={{ backgroundColor: color }} aria-hidden="true" />{item.name}</li>)}</ul>}
+        <p className="chart-footnote">Reviewed expenses only. Transfers are excluded; linked refunds reduce the category in the month the refund posts.</p>
+      </>}
+    </section>
+  )
+}
+
+function MonthlyBudgetPage({ mode }: { mode: 'overview' | 'budget' }) {
+  const [searchParams] = useSearchParams()
+  const initialMonth = searchParams.get('month')
+  const defaultMonth = (() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })()
+  const [month, setMonth] = useState(initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : defaultMonth)
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null)
+  const [householdMissing, setHouseholdMissing] = useState(false)
+  const [snapshot, setSnapshot] = useState<MonthlyBudgetSnapshot | null>(null)
+  const [targets, setTargets] = useState<Record<string, string>>({})
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const isEditor = mode === 'budget'
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
+      setSnapshot(null)
+      try {
+        const householdResponse = await fetch('/api/me/households', { credentials: 'include' })
+        if (!householdResponse.ok) throw new Error(await responseError(householdResponse, 'Sign in with authenticator verification to view the monthly budget.'))
+        const householdData = await householdResponse.json() as { households: HouseholdInfo[] }
+        const current = householdData.households[0]
+        if (!current) {
+          if (active) { setHousehold(null); setSnapshot(null); setHouseholdMissing(true) }
+          return
+        }
+        if (active) { setHousehold(current); setHouseholdMissing(false) }
+        const budgetResponse = await fetch(`/api/households/${current.id}/budget?month=${encodeURIComponent(month)}`, { credentials: 'include' })
+        if (!budgetResponse.ok) throw new Error(await responseError(budgetResponse, 'Monthly budget could not be loaded.'))
+        const data = await budgetResponse.json() as MonthlyBudgetSnapshot
+        if (active) {
+          setSnapshot(data)
+          setTargets(Object.fromEntries(data.categories.filter((category) => category.budgetMinor !== null)
+            .map((category) => [category.id, inputAmount(category.budgetMinor)])))
+        }
+      } catch (error) {
+        if (active) setMessage(error instanceof Error ? error.message : 'Monthly budget could not be loaded.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [month, refreshKey, isEditor])
+
+  function money(amountMinor: number | null) {
+    if (amountMinor === null || !snapshot) return 'Not set'
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: snapshot.currency }).format(amountMinor / 100)
+  }
+
+  async function saveBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!household || !snapshot) return
+    const allocations: { categoryId: string; targetAmountMinor: number }[] = []
+    for (const category of snapshot.categories) {
+      const value = targets[category.id]?.trim() ?? ''
+      if (!value) continue
+      const targetAmountMinor = parseInputAmount(value)
+      if (targetAmountMinor === null || targetAmountMinor < 0) {
+        setMessage(`Enter a valid non-negative amount for ${category.name}.`)
+        return
+      }
+      if (!category.editable && targetAmountMinor !== category.budgetMinor) {
+        setMessage('Archived categories cannot be changed. Their existing targets will be kept.')
+        return
+      }
+      allocations.push({ categoryId: category.id, targetAmountMinor })
+    }
+    if (!allocations.length && !snapshot.budgetExists) {
+      setMessage('Enter at least one category target to create a budget. Enter 0 for an explicit zero target.')
+      return
+    }
+    setSaving(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/budget`, {
+        method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month, expectedVersion: snapshot.version, allocations }),
+      })
+      if (response.status === 409) throw new Error('This month’s budget changed in another session. Reload the page before saving your edits.')
+      if (!response.ok) throw new Error(await responseError(response, 'Monthly budget could not be saved.'))
+      setMessage(`Budget for ${month} saved for the household.`)
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Monthly budget could not be saved.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const totalProgress = snapshot?.totals.budgetMinor && snapshot.totals.budgetMinor > 0
+    ? Math.max(0, Math.min(100, (snapshot.totals.actualMinor / snapshot.totals.budgetMinor) * 100))
+    : snapshot && snapshot.totals.actualMinor > 0 ? 100 : 0
+  const currentCategorySpending = snapshot?.categories.filter((category) => category.actualMinor !== 0)
+    .sort((left, right) => Math.abs(right.actualMinor) - Math.abs(left.actualMinor)) ?? []
+  const currentCategoryMax = Math.max(1, ...currentCategorySpending.map((category) => Math.abs(category.actualMinor)))
+  const chartMoney = (amountMinor: number) => new Intl.NumberFormat(undefined, {
+    style: 'currency', currency: snapshot?.currency ?? 'USD', maximumFractionDigits: 0,
+  }).format(amountMinor / 100)
+
+  return (
+    <section className="page-card monthly-budget-page" aria-labelledby="monthly-budget-title">
+      <p className="eyebrow">Shared household finances</p>
+      <div className="monthly-budget-heading">
+        <div>
+          <h1 id="monthly-budget-title">{isEditor ? 'Shared monthly budget' : 'Monthly overview'}</h1>
+          <p className="page-description">{isEditor ? 'Set shared spending targets by expense category.' : 'Explore reviewed household spending by category and month, with or without a budget.'}</p>
+        </div>
+        <label className="month-picker">Review month<input type="month" value={month} onChange={(event) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) { setMessage(''); setMonth(event.target.value) } }} /></label>
+      </div>
+      {isEditor && <p className="monthly-budget-switch"><Link to={`/overview?month=${month}`}>View monthly overview</Link></p>}
+      {!isEditor && <p className="monthly-budget-switch"><Link to={`/budget?month=${month}`}>Edit this month’s budget</Link></p>}
+      {!isEditor && household && <CategoryTrendPanel householdId={household.id} />}
+      {loading ? <p role="status">Loading monthly budget…</p> : !household ? householdMissing ? (
+        <div className="budget-empty-state"><h2>Set up your household first</h2><p>Create a household before setting a shared budget.</p><Link className="primary-button" to="/onboarding/household">Set up household</Link></div>
+      ) : <p className="form-message" role="status">{message || 'Household budget data could not be loaded.'}</p> : !snapshot ? <p className="form-message" role="status">{message || 'Monthly budget data could not be loaded.'}</p> : <>
+        {!snapshot.hasTransactions && <div className="budget-empty-state"><strong>No transactions imported for {month}.</strong><span>You can set a budget now or <Link to="/imports">import a statement</Link> to see actual spending.</span></div>}
+        {!snapshot.budgetExists && <div className="budget-empty-state"><strong>No budget saved for {month} yet.</strong><span>Targets are shared with everyone in {household.name}.</span></div>}
+        {snapshot.unsupportedCurrencyCount > 0 && <p className="budget-notice" role="note">{snapshot.unsupportedCurrencyCount} transaction(s) in a currency other than {snapshot.currency} are excluded from spending totals because currency conversion is not supported yet.</p>}
+        {isEditor && <form className="budget-editor" onSubmit={(event) => void saveBudget(event)}>
+          <div className="review-section-heading"><div><h2>Category targets</h2><p>Amounts use {snapshot.currency}. Leave a target blank to remove it; enter 0 for an explicit zero target.</p></div></div>
+          {snapshot.categories.length === 0 ? <div className="budget-empty-state"><strong>No expense categories yet.</strong><span>Create expense categories in <Link to="/transactions">Transactions</Link> first.</span></div> : <div className="budget-editor-list">
+            {snapshot.categories.map((category) => <label className={`budget-editor-row${category.editable ? '' : ' budget-editor-row--archived'}`} key={category.id}>
+              <span><strong>{category.name}</strong>{!category.editable && <small>Archived · existing target is read-only</small>}<small>Reviewed actual: {money(category.actualMinor)}</small></span>
+              <span className="budget-input-wrap"><span>{snapshot.currency}</span><input aria-label={`${category.name} monthly target`} type="number" min="0" step="0.01" placeholder="No target" value={targets[category.id] ?? ''} disabled={!category.editable} onChange={(event) => setTargets((current) => ({ ...current, [category.id]: event.target.value }))} /></span>
+            </label>)}
+          </div>}
+          {snapshot.categories.length > 0 && <div className="budget-editor-footer"><span>Budget version {snapshot.version} · shared with household members</span><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Saving budget…' : 'Save monthly budget'}</button></div>}
+          {message && <p className="form-message" role="status">{message}</p>}
+        </form>}
+        {!isEditor && <>
+          <div className="budget-summary-grid">
+            <article><span>Budgeted</span><strong>{money(snapshot.totals.budgetMinor)}</strong></article>
+            <article><span>Reviewed spending</span><strong>{money(snapshot.totals.actualMinor)}</strong></article>
+            <article><span>{snapshot.totals.remainingMinor === null ? 'Budget remaining' : snapshot.totals.remainingMinor < 0 ? 'Over budget' : 'Remaining'}</span><strong>{money(snapshot.totals.remainingMinor)}</strong></article>
+            <article><span>Needs review</span><strong>{snapshot.totals.reviewNeededCount}</strong><small>{snapshot.totals.uncategorizedCount} uncategorized</small></article>
+          </div>
+          {snapshot.budgetExists && <div className="budget-total-progress"><div><strong>Total budget used</strong><span>{snapshot.totals.budgetMinor && snapshot.totals.budgetMinor > 0 ? `${totalProgress.toFixed(0)}%` : 'No positive target'}</span></div><progress max="100" value={totalProgress} aria-label="Overall reviewed spending compared with the budget" /></div>}
+          <div className="insights-grid">
+            <section className="insight-card" aria-labelledby="category-spending-title">
+              <div className="review-section-heading"><div><h2 id="category-spending-title">Spending by category</h2><p>{monthLabel(month, 'long')} · reviewed expenses in {snapshot.currency}</p></div></div>
+              {currentCategorySpending.length === 0 ? <p className="chart-empty">No categorized, reviewed spending to chart for this month yet.</p> : <div className="category-bars">
+                {currentCategorySpending.map((category) => <div className="category-bar-row" key={category.id}>
+                  <span className="category-bar-label">{category.name}</span>
+                  <span className="category-bar-track"><span className={`category-bar-fill${category.actualMinor < 0 ? ' category-bar-fill--refund' : ''}`} style={{ width: `${Math.max(2, (Math.abs(category.actualMinor) / currentCategoryMax) * 100)}%` }} /></span>
+                  <strong>{chartMoney(category.actualMinor)}</strong>
+                </div>)}
+              </div>}
+            </section>
+          </div>
+          <p className="budget-method-note">Actuals include reviewed expense transactions in {snapshot.currency}; confirmed transfers are excluded and linked refunds reduce the original category in the month the refund posts. Unreviewed and uncategorized rows are listed separately.</p>
+          {snapshot.categories.length === 0 ? <div className="budget-empty-state"><strong>No expense categories yet.</strong><span>Add expense categories under <Link to="/transactions">Transactions</Link>.</span></div> : <div className="table-scroll budget-table-wrap">
+            <table className="budget-table">
+              <thead><tr><th>Category</th><th>Budget</th><th>Reviewed actual</th><th>Remaining / variance</th><th>Progress</th><th>Needs review</th></tr></thead>
+              <tbody>{snapshot.categories.map((category) => {
+                const variance = category.budgetMinor === null ? null : category.budgetMinor - category.actualMinor
+                const percent = category.budgetMinor && category.budgetMinor > 0 ? Math.max(0, Math.min(100, (category.actualMinor / category.budgetMinor) * 100)) : category.actualMinor > 0 ? 100 : 0
+                const varianceLabel = variance === null ? 'No target set' : variance < 0 ? `Over by ${money(-variance)}` : variance === 0 ? 'At budget' : `Under by ${money(variance)}`
+                const varianceClass = variance === null ? 'neutral' : variance < 0 ? 'over' : 'under'
+                return <tr key={category.id}>
+                  <th scope="row">{category.name}{!category.editable && <small className="budget-archived-label">Archived</small>}</th>
+                  <td>{money(category.budgetMinor)}</td><td>{money(category.actualMinor)}</td>
+                  <td><span className={`budget-variance budget-variance--${varianceClass}`}>{varianceLabel}</span></td>
+                  <td><progress max="100" value={percent} aria-label={`${category.name}: ${percent.toFixed(0)} percent of budget used`} /></td>
+                  <td>{category.reviewNeededCount}</td>
+                </tr>
+              })}</tbody>
+              <tfoot><tr><th scope="row">Total</th><td>{money(snapshot.totals.budgetMinor)}</td><td>{money(snapshot.totals.actualMinor)}</td><td>{snapshot.totals.remainingMinor === null ? 'No budget' : snapshot.totals.remainingMinor < 0 ? `Over by ${money(-snapshot.totals.remainingMinor)}` : snapshot.totals.remainingMinor === 0 ? 'At budget' : `Under by ${money(snapshot.totals.remainingMinor)}`}</td><td><progress max="100" value={totalProgress} aria-label={`Total spending: ${totalProgress.toFixed(0)} percent of budget used`} /></td><td>{snapshot.totals.reviewNeededCount}</td></tr></tfoot>
+            </table>
+          </div>}
+          {snapshot.totals.uncategorizedCount > 0 && <p className="budget-notice">{snapshot.totals.uncategorizedCount} uncategorized transaction(s) need attention. <Link to="/transactions">Review transactions</Link></p>}
+          {message && <p className="form-message" role="status">{message}</p>}
+        </>}
+      </>}
     </section>
   )
 }

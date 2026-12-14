@@ -2,7 +2,7 @@
 
 **Purpose:** Track implementation from setup through a secure monthly-review release.  
 **Source of truth:** `PRD.md` is the product requirements baseline.  
-**Status:** Backlog; all stories start unchecked.  
+**Status:** HF-09 code is implemented; its verification task remains open. HF-10 is deferred. HF-11 is now in-app spending insights; Excel export is deferred.
 **Stack:** React + TypeScript, Node.js, MySQL/MariaDB; initial hosting target is Hostinger Premium at `finance.dhanesh.org`.
 
 This backlog is organized as demonstrable stories. Each task is a checkbox so work can be tracked in GitHub Issues/Projects or in this file. Estimates are relative complexity points, not elapsed time or a cost quote. They help show where the work is concentrated; refine them after the first story.
@@ -20,8 +20,8 @@ This backlog is organized as demonstrable stories. Each task is a checkbox so wo
 | HF-07 | Transaction review and custom categories | 5 | HF-06 |
 | HF-08 | Transfer and refund correctness | 5 | HF-07 |
 | HF-09 | Shared monthly budget and dashboard | 5 | HF-07, HF-08 |
-| HF-10 | Monthly review workflow | 3 | HF-09 |
-| HF-11 | Excel report export | 5 | HF-08, HF-09, HF-10 |
+| HF-10 | Monthly review workflow (deferred) | 3 | HF-09 |
+| HF-11 | In-app spending insights | 5 | HF-08, HF-09 |
 | HF-12 | Security verification and release readiness | 8 | HF-01–HF-11 |
 |  | **Total** | **71 points** |  |
 
@@ -227,17 +227,19 @@ Tasks:
 
 Tasks:
 
-- [ ] Add one household budget per calendar month and category allocation records.
-- [ ] Build budget editing for custom expense categories with optimistic concurrency handling.
-- [ ] Calculate actuals from eligible transaction allocations; exclude transfers and apply linked refunds per the financial rules.
-- [ ] Show budget, actual, remaining/over-budget amount, and uncategorized/review-needed count by category and total.
-- [ ] Add empty states for months without a budget or imports and clearly distinguish zero actual from missing data.
-- [ ] Keep chart/table labels, accessible color-independent variance indicators, and responsive layout.
+- [x] Add one household budget per calendar month and category allocation records.
+- [x] Build budget editing for custom expense categories with optimistic concurrency handling.
+- [x] Calculate actuals from eligible transaction allocations; exclude transfers and apply linked refunds per the financial rules.
+- [x] Show budget, actual, remaining/over-budget amount, and uncategorized/review-needed count by category and total.
+- [x] Add empty states for months without a budget or imports and clearly distinguish zero actual from missing data.
+- [x] Keep chart/table labels, accessible color-independent variance indicators, and responsive layout.
 - [ ] **Verification:** Test month boundaries, zero allocations, unallocated categories, splits, transfer exclusion, refunds, and dashboard-to-ledger reconciliation.
 
 **Acceptance criteria:** Members see the same budget and actuals. Totals reconcile to transaction allocations, with transfer and refund rules applied consistently.
 
-## HF-10 — Monthly review workflow
+## HF-10 — Monthly review workflow (deferred)
+
+**Status:** Deferred by product decision. Keep the requirements for later; this story is not a dependency for the current report/insights work.
 
 **As a household member,** I want a shared review state and notes so the household can tell which month is still being reviewed or is complete.
 
@@ -257,26 +259,27 @@ Tasks:
 
 **Acceptance criteria:** Every household member sees consistent month status and review notes. A completed month does not conceal later changes or new imports.
 
-## HF-11 — Excel report export
+## HF-11 — In-app spending insights
 
-**As a household member,** I want to download a monthly workbook so I can retain or share the household review summary.
+**As a household member,** I want visual summaries of reviewed spending so I can spot category patterns and changes over time without exporting a workbook.
 
-**Demonstrable deliverable:** A selected month downloads as an Excel workbook with summary, budget/category totals, and transaction details that reconcile with HomeFinance.
+**Demonstrable deliverable:** The Overview shows an accessible selected-month category spending visualization and a six-month spending trend whose values reconcile with the monthly budget and transaction data.
 
 **Complexity:** 5 points  
-**Dependencies:** HF-08, HF-09, HF-10
+**Dependencies:** HF-08, HF-09
 
 Tasks:
 
-- [ ] Select and configure a maintained Node.js `.xlsx` generation library.
-- [ ] Generate Summary, Category Budget, and Transactions sheets for the selected household/month.
-- [ ] Include report month, generation date, currency, and concise notes about transfer/refund/mortgage treatment and data limitations.
-- [ ] Escape or neutralize formula-leading imported text in all workbook cells.
-- [ ] Deliver reports only after household authorization; prevent public or guessable report URLs.
-- [ ] Set safe response headers and avoid retaining report files publicly after download unless separately justified.
-- [ ] **Verification:** Compare workbook totals to dashboard/database fixture totals; test malicious formula-like text, long descriptions, Unicode, empty month, and non-member download attempts.
+- [ ] Provide household-authorized summary data for the selected month and latest six calendar months, using the existing financial rules.
+- [ ] Show reviewed net spending by expense category for the selected month, with budget context where a target exists.
+- [ ] Show a six-month net spending trend; exclude transfers, apply linked refunds in the month they post, and exclude currencies that cannot be converted to the household reporting currency.
+- [ ] Keep chart values and labels accessible without relying on color alone; provide a table or text alternative for screen readers and small screens.
+- [ ] Add empty and partial-data states for months without transactions, budgets, or enough history for a trend.
+- [ ] **Verification:** Compare chart values with monthly API totals and transaction-ledger fixtures; check refunds, transfers, currencies, empty months, keyboard access, and narrow screens.
 
-**Acceptance criteria:** Workbook opens successfully, contains the required sheets, reconciles to app totals, and cannot be downloaded by a public visitor or another household.
+**Acceptance criteria:** Household members see useful in-app spending patterns. Visualized totals reconcile with the budget/dashboard and follow the same transfer, refund, review-status, and currency rules.
+
+**Deferred:** Excel workbook export is outside the current feature sequence and can be reconsidered later.
 
 ## HF-12 — Security verification and release readiness
 
@@ -290,7 +293,7 @@ Tasks:
 Tasks:
 
 - [ ] Review the PRD security requirements against implemented routes, APIs, database access, invitation flow, and file handling.
-- [ ] Run a multi-household authorization matrix for read, create, update, export, invitation, and member-removal actions.
+- [ ] Run a multi-household authorization matrix for read, create, update, invitation, and member-removal actions.
 - [ ] Verify HTTPS, secure cookies, CSRF protections, CORS policy, security headers, no-store responses, and production error handling.
 - [ ] Verify secrets do not appear in Git history, build artifacts, logs, or frontend assets; rotate any secret exposed during development.
 - [ ] Verify MFA secret encryption/key location, recovery-code handling, and session revocation behavior.
@@ -300,13 +303,13 @@ Tasks:
 - [ ] Perform a restore exercise into a non-production environment and record the result.
 - [ ] Run dependency and secret scanning; triage high-severity findings before release.
 - [ ] Complete end-to-end acceptance using synthetic data only; keep real bank exports out of GitHub, issue trackers, logs, and test fixtures.
-- [ ] **Verification:** Capture pass/fail evidence for cross-household isolation, PDF parsing limits, report privacy, MFA recovery, backup restore, and mobile/browser usability.
+- [ ] **Verification:** Capture pass/fail evidence for cross-household isolation, PDF parsing limits, dashboard data privacy, MFA recovery, backup restore, and mobile/browser usability.
 
 **Acceptance criteria:** No known unresolved critical/high security issue remains; household isolation tests pass; restore is demonstrated; and the owner explicitly decides when to use real statement data. The backlog does not itself authorize deployment.
 
 ## Suggested build order
 
-Implement stories in dependency order: HF-01 → HF-02/HF-03 → HF-04/HF-05 → HF-06 → HF-07 → HF-08 → HF-09 → HF-10 → HF-11 → HF-12. HF-02 and HF-03 can proceed in parallel after the repository and development environment exist.
+Implement stories in dependency order: HF-01 → HF-02/HF-03 → HF-04/HF-05 → HF-06 → HF-07 → HF-08 → HF-09 → HF-11 → HF-12. HF-10 is deferred and does not block HF-11. HF-02 and HF-03 can proceed in parallel after the repository and development environment exist.
 
 ## Tracking notes
 

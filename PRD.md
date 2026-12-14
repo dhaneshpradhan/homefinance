@@ -8,7 +8,7 @@
 
 ## 1. Product summary
 
-HomeFinance is a private household finance web app for household members to complete a monthly review together. A household member uploads a bank or card transaction export, reviews and categorizes the imported activity, compares spending with one shared monthly budget, and exports a review workbook.
+HomeFinance is a private household finance web app for household members to complete a monthly review together. A household member uploads a bank or card transaction export, reviews and categorizes the imported activity, compares spending with one shared monthly budget, and views in-app spending insights.
 
 The app is not a bank aggregator. It does not collect bank credentials or automatically pull transactions. Users sign in individually, and only invited members of the household can access its data.
 
@@ -22,7 +22,7 @@ The household currently has to visit multiple financial institutions, gather tra
 - Import monthly transaction exports without connecting to bank accounts.
 - Make transaction categorization, splits, transfers, refunds, and review status understandable and correct.
 - Compare monthly spending against one shared budget with custom categories.
-- Export a useful Excel workbook for each reviewed month.
+- Visualize category spending and month-over-month trends in the app.
 - Prevent public access and prevent access across household boundaries.
 - Use a stack that can be developed from GitHub and initially hosted using the existing Hostinger plan.
 
@@ -71,7 +71,7 @@ The exact first-owner setup gate, authenticator-secret protection, session setti
 5. The member reviews the extracted rows and confirms them before import.
 6. Household members categorize transactions, split mixed purchases, match transfers, link refunds, and leave shared notes.
 7. The monthly overview shows categorized spending compared with budget, along with uncategorized and review-needed items.
-8. A member marks the review complete and downloads the Excel workbook.
+8. Members use in-app category and trend visualizations to discuss the month. Shared review status and workbook export are deferred.
 
 ## 7. Functional requirements
 
@@ -107,14 +107,15 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - **FR-20 (P1):** Mortgage payments can be split into known principal, interest, escrow, and fees. Unknown components remain unallocated for review rather than being misrepresented.
 - **FR-21 (P0):** Members can mark an item reviewed and add shared notes; changes record the member and time.
 
-### Shared monthly budget, review, and report
+### Shared monthly budget and in-app insights
 
 - **FR-22 (P0):** The household has one shared budget per month with amounts assigned to custom categories.
 - **FR-23 (P0):** The monthly overview shows actual eligible spending against category and total budget.
 - **FR-24 (P0):** Uncategorized, duplicate-suspected, and otherwise review-needed items are visible and actionable.
-- **FR-25 (P0):** Members can set a month to open, in review, or complete.
-- **FR-26 (P1):** A member can export a monthly Excel workbook with summary, category budget vs actual, and transaction detail.
-- **FR-27 (P1):** Workbook totals reconcile with app totals and explain the treatment of transfers, refunds, and unallocated mortgage items.
+- **FR-25 (P1, deferred):** Members can set a month to open, in review, or complete, with shared review notes. This feature is deferred from the current implementation sequence.
+- **FR-26 (P1):** The in-app overview visualizes reviewed monthly spending by expense category and compares each category with its budget.
+- **FR-27 (P1):** The in-app overview shows a monthly spending trend across the latest six calendar months; all chart totals reconcile with the transaction and budget summaries.
+- **Deferred from the current sequence:** Monthly Excel workbook export. The app should provide useful insights in the UI first; spreadsheet export can be reconsidered later.
 
 ## 8. Data and financial rules
 
@@ -138,7 +139,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - Use database constraints and household-scoped queries to reduce cross-household reference and access errors.
 - Give the app a least-privilege database account; keep database credentials and encryption keys out of GitHub and frontend bundles.
 - Validate PDF type, size, page count, and content; process the original statement locally in the browser and do not transmit or retain it; safely render extracted text.
-- Prevent formula injection in Excel exports by escaping user-supplied strings that spreadsheet software could interpret as formulas.
+- **Deferred with Excel export:** Prevent formula injection in any future workbook by escaping user-supplied strings that spreadsheet software could interpret as formulas.
 - Apply no-store caching to sensitive responses and avoid transaction descriptions in logs and analytics.
 - Confirm Hostinger’s exact database and backup at-rest encryption coverage for the selected plan. Use HTTPS in transit independently of at-rest protection.
 - Maintain backups and document a restore procedure before using real financial data. Exact backup cadence, independent encrypted copy, and restore checks are decided during deployment/security work.
@@ -170,7 +171,7 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 - No unauthenticated or non-member request can retrieve transaction, budget, import, or report data.
 - A supported text-based PDF can be previewed and imported with row counts and amounts reconcilable to the source.
 - Duplicate handling and financial classifications prevent double-counting transfers, card payments, refunds, and split transactions.
-- Budget totals and Excel report totals reconcile with the transaction allocations for a selected month.
+- Dashboard totals and visualized category/monthly trend values reconcile with the transaction allocations for a selected month.
 - Original PDFs are processed in the browser and are never transmitted to or retained by HomeFinance.
 - Household members can complete a month review without maintaining a separate shared spreadsheet for the same workflow.
 
@@ -180,8 +181,8 @@ Priorities: **P0** required for first household use; **P1** required for a compl
 2. **Private account and household foundation** — working owner onboarding, multiple member invitations, MFA sign-in, and household-only access demonstrated with test accounts.
 3. **PDF statement import** — supported PDF samples are parsed locally, previewed, reconciled, and imported end to end.
 4. **Transaction review** — categorized transactions, splits, transfer/refund treatment, and review notes demonstrated on sample data.
-5. **Shared budget and monthly dashboard** — category budgets, actuals, variance, and review status demonstrated for a month.
-6. **Excel report** — downloadable workbook whose totals reconcile with the app demonstrated for a completed month.
+5. **Shared budget and monthly dashboard** — category budgets, actuals, variance, and review-needed counts demonstrated for a month.
+6. **In-app spending insights** — category spending and a six-month trend displayed accessibly, with chart totals reconciling to the monthly ledger.
 7. **Security and release readiness** — verified access boundaries, upload handling, MFA recovery, HTTPS, backup/restore procedure, and a release candidate demonstrated.
 
 ## 14. Assumptions and decisions to confirm during implementation
