@@ -461,6 +461,58 @@ describe('sign-in experience', () => {
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ email: 'member@example.test' })
   })
 
+  it('lets an owner remove a household member after confirmation, never the owner', async () => {
+    window.history.pushState({}, '', '/household')
+    const member = { userId: 'user-2', displayName: 'Casey Member', email: 'casey@example.test', role: 'member', joinedAt: '2026-12-01T00:00:00.000Z' }
+    let removed = false
+    const fetchMock = mockOwnerHousehold()
+    const baseFetch = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/members/user-2') && init?.method === 'DELETE') {
+        removed = true
+        return new Response(null, { status: 204 })
+      }
+      if (url.endsWith('/members')) return jsonResponse({ members: [
+        { userId: 'user-1', displayName: 'Owner', email: 'owner@example.test', role: 'owner', joinedAt: '2026-01-01T00:00:00.000Z' },
+        ...(!removed ? [member] : []),
+      ] })
+      return baseFetch(input, init)
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Members and invitations' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    expect(screen.getAllByText('owner', { selector: '.member-role' })).toHaveLength(1)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(confirm).toHaveBeenCalledWith('Remove Casey Member from Sample household? They will lose access to this household.')
+    expect(await screen.findByText('Casey Member was removed from this household.')).toBeInTheDocument()
+    expect(screen.queryByText('casey@example.test', { selector: 'small' })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/members/user-2') && init?.method === 'DELETE')).toBe(true)
+  })
+
+  it('keeps a member in the list when the owner cancels removal confirmation', async () => {
+    window.history.pushState({}, '', '/household')
+    const fetchMock = mockOwnerHousehold()
+    const baseFetch = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/members')) return jsonResponse({ members: [
+        { userId: 'user-1', displayName: 'Owner', email: 'owner@example.test', role: 'owner', joinedAt: '2026-01-01T00:00:00.000Z' },
+        { userId: 'user-2', displayName: 'Casey Member', email: 'casey@example.test', role: 'member', joinedAt: '2026-12-01T00:00:00.000Z' },
+      ] })
+      return baseFetch(input, init)
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Members and invitations' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(screen.getByText('casey@example.test', { selector: 'small' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).includes('/members/user-2') && init?.method === 'DELETE')).toBe(false)
+  })
+
   it('creates and archives household categories through the transaction review screen', async () => {
     window.history.pushState({}, '', '/transactions')
     const categories = [{ id: 'groceries', name: 'Groceries', categoryType: 'expense', archivedAt: null }]

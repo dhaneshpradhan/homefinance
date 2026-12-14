@@ -1274,7 +1274,6 @@ function HouseholdSettingsPage() {
     let active = true
     async function load() {
       setLoading(true)
-      setMessage('')
       try {
         const response = await fetch('/api/me/households', { credentials: 'include' })
         if (!response.ok) throw new Error(await responseError(response, 'Sign in with authenticator verification before opening household settings.'))
@@ -1360,6 +1359,27 @@ function HouseholdSettingsPage() {
     }
   }
 
+  async function removeMember(member: HouseholdMember) {
+    if (!household || member.role !== 'member') return
+    const memberName = member.displayName || member.email
+    if (!window.confirm(`Remove ${memberName} from ${household.name}? They will lose access to this household.`)) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const response = await fetch(`/api/households/${household.id}/members/${member.userId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
+      if (!response.ok) throw new Error(await responseError(response, 'Household member could not be removed.'))
+      setMessage(`${memberName} was removed from this household.`)
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Household member could not be removed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function copyShareLink() {
     try {
       await navigator.clipboard.writeText(shareLink)
@@ -1381,7 +1401,15 @@ function HouseholdSettingsPage() {
             {members.map((member) => (
               <li key={member.userId}>
                 <span><strong>{member.displayName || member.email}</strong><small>{member.email}</small></span>
-                <span className="member-role">{member.role}</span>
+                <span className="member-controls">
+                  <span className="member-role">{member.role}</span>
+                  {household.role === 'owner' && member.role === 'member' && <button
+                    className="text-button danger-text-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void removeMember(member)}
+                  >Remove</button>}
+                </span>
               </li>
             ))}
           </ul>

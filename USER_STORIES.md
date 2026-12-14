@@ -115,7 +115,8 @@ Tasks:
 - [x] Build invite acceptance with email matching, verified account setup, and required authenticator MFA.
 - [x] Support invitation expiry, resend, cancellation, duplicate email, existing-user, and removed-member reactivation cases.
 - [x] Audit invite creation, acceptance, resend, and cancellation without logging raw tokens.
-- [ ] Add owner-initiated member removal and ownership-transfer handling.
+- [x] Let owners remove active non-owner members; removed memberships immediately lose access to that household, and the action is audited.
+- [ ] Add an ownership-transfer flow; until then, prevent removing the owner.
 - [ ] **Verification:** Test concurrent invite acceptance, replayed/expired tokens, non-owner invite attempts, duplicate invites, and adding/removing several household members.
 
 **Acceptance criteria:** The owner can invite multiple users and see membership status. Each invitee gets an individual account. Expired or reused invitations fail safely. Household membership has no fixed product cap, subject to platform protections.

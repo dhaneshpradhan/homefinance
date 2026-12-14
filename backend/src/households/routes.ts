@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import express, { type Request, type Response } from 'express'
-import type { PoolConnection, RowDataPacket } from 'mysql2/promise'
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import { requireAuthenticated, requireHouseholdMembership } from '../auth/middleware.js'
 import type { HouseholdContext } from '../auth/context.js'
 import { getDatabasePool } from '../db/pool.js'
@@ -50,6 +50,7 @@ type AccountRow = RowDataPacket & {
 const api = express.Router()
 const household = express.Router()
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+const userIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 household.use('/imports', householdImportRouter)
 household.use('/', householdReviewRouter)
@@ -389,6 +390,59 @@ household.get('/members', async (request, response) => {
     return response.json({ members: rows })
   } catch {
     return response.status(503).json({ error: 'Household members could not be loaded' })
+  }
+})
+
+household.delete('/members/:userId', async (request, response) => {
+  const context = ownerContext(request, response)
+  if (!context) return
+  if (!originAllowed(request)) return response.status(403).json({ error: 'Request origin is not allowed' })
+  const targetUserId = request.params.userId
+  if (!userIdPattern.test(targetUserId)) return response.status(404).json({ error: 'Household member not found' })
+
+  const connection = await getDatabasePool().getConnection()
+  try {
+    await connection.beginTransaction()
+    const [households] = await connection.execute<(RowDataPacket & { ownerUserId: string })[]>(
+      `SELECT owner_user_id AS ownerUserId FROM households WHERE id = ? LIMIT 1 FOR UPDATE`,
+      [context.householdId],
+    )
+    if (households[0]?.ownerUserId !== context.userId) {
+      await connection.rollback()
+      return response.status(403).json({ error: 'Household owner access is required' })
+    }
+    if (targetUserId === households[0].ownerUserId) {
+      await connection.rollback()
+      return response.status(409).json({ error: 'The household owner cannot be removed. Ownership transfer is not available yet.' })
+    }
+    const [memberships] = await connection.execute<(RowDataPacket & { membershipStatus: string })[]>(
+      `SELECT membership_status AS membershipStatus FROM household_memberships
+       WHERE household_id = ? AND user_id = ? LIMIT 1 FOR UPDATE`,
+      [context.householdId, targetUserId],
+    )
+    if (memberships[0]?.membershipStatus !== 'active') {
+      await connection.rollback()
+      return response.status(404).json({ error: 'Active household member not found' })
+    }
+    const [removed] = await connection.execute<ResultSetHeader>(
+      `UPDATE household_memberships
+       SET membership_status = 'removed', removed_at = CURRENT_TIMESTAMP(3)
+       WHERE household_id = ? AND user_id = ? AND membership_status = 'active'`,
+      [context.householdId, targetUserId],
+    )
+    if (removed.affectedRows !== 1) throw new Error('Household membership changed while it was being removed')
+    await connection.execute(
+      `INSERT INTO audit_events (household_id, actor_user_id, action, entity_type, entity_id)
+       VALUES (?, ?, 'household.member.removed', 'member', ?)`,
+      [context.householdId, context.userId, targetUserId],
+    )
+    await connection.commit()
+    return response.status(204).end()
+  } catch {
+    await connection.rollback()
+    return response.status(503).json({ error: 'Household member could not be removed' })
+  } finally {
+    connection.release()
   }
 })
 

@@ -394,11 +394,14 @@ h1 {
 .household-list li > span:first-child { display: grid; gap: 0.2rem; min-width: 0; }
 .household-list small { color: #627269; overflow-wrap: anywhere; }
 .member-role { color: #587265; font-size: 0.87rem; text-transform: capitalize; }
+.member-controls { display: flex; align-items: center; gap: 0.8rem; }
+.danger-text-button { color: #a43737; }
 .invitation-actions { display: flex; align-items: center; gap: 0.8rem; }
 
 @media (max-width: 560px) {
   .invite-form-row { flex-direction: column; }
   .household-list li { align-items: flex-start; }
+  .member-controls { align-items: flex-end; flex-direction: column; gap: 0.35rem; }
   .invitation-actions { align-items: flex-end; flex-direction: column; gap: 0.35rem; }
 }
 

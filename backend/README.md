@@ -11,6 +11,7 @@ Express API for the HomeFinance React application. Passwords, sessions, email ve
 - Pass the verified household context into repository methods; every query for household-owned data must include that household ID.
 - Use the household-scoped foreign keys in the migration to prevent records from referencing a member or account in another household.
 - Household ownership labels do not change visibility: all active household members share the household finance data. Validate that `ownership_type` and `owner_user_id` agree in the server before saving an account label.
+- Only the owner can remove an active non-owner membership. Removal is soft, audited, and immediately blocks that user's existing session from this household; the same session may still access other households where the user remains an active member. The owner cannot be removed until ownership transfer exists.
 - Invitation tokens are stored as hashes. Better Auth owns session-token handling and cookie security.
 - Better Auth encrypts TOTP secrets and recovery codes using `BETTER_AUTH_SECRET`; keep that key outside the database and repository. A successful TOTP or recovery-code verification removes older sessions for that user.
 - Keep audit metadata minimal. Never include passwords, session tokens, TOTP secrets, full statement rows, or transaction descriptions.

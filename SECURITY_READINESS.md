@@ -8,6 +8,7 @@
 
 - Household routes are mounted behind authenticated-session and active-membership middleware. The middleware requires a verified email and enabled MFA, scopes membership lookup by both household and user, and returns the same `404` for a nonmember and an unknown household.
 - Automated middleware tests cover missing/unverified sessions, MFA disabled, active member access, nonmember denial, and fail-closed auth/database errors. They do not yet exercise a complete endpoint-by-endpoint authorization matrix.
+- The owner can soft-remove an active non-owner member. The write is household-scoped, transactional, and audited without member email or transaction details. Tests prove a still-valid session is denied access to the removed household immediately; the session can remain valid for other households. Owners are protected from removal until ownership transfer is implemented.
 - All application write routes compare the request origin with `FRONTEND_ORIGIN`. Better Auth has a matching trusted origin and rate limiting enabled. The deployment should serve the UI and API on one origin or configure a reviewed same-site proxy; no permissive CORS middleware is configured.
 - Production auth configuration now requires both `BETTER_AUTH_URL` and `FRONTEND_ORIGIN` to use HTTPS and explicitly enables Secure cookies; HttpOnly and SameSite=Lax are also set explicitly. Verify the actual `Set-Cookie` header after staging deployment.
 - The API now sets `Cache-Control: no-store`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cross-Origin-Resource-Policy` across responses. HSTS is emitted only in production and does not include sibling subdomains, so the apex WordPress site is unaffected. HTTPS and headers still need an external check.
@@ -24,7 +25,7 @@
 - [ ] Verify the staging site redirects HTTP to HTTPS, sends Secure/HttpOnly/SameSite session cookies, emits the expected security headers, rejects untrusted mutation origins, and exposes no debug errors.
 - [ ] Confirm the Hostinger database is private, use a least-privilege application user, and enable/verify TLS for database connections when the connection is remote. Record Hostinger's exact at-rest encryption and backup coverage for this plan.
 - [ ] Complete endpoint-level cross-household tests for reads and writes, including invitations, accounts, imports, transactions, budget, and analytics. Include owner/member role checks.
-- [ ] Add and verify member removal/session revocation. This is still open under HF-04; a former member currently cannot be removed through the app.
+- [ ] Implement ownership transfer before allowing owner removal; owner removal is blocked in the current app.
 - [ ] Configure database backup cadence and a separate encrypted backup if needed. Restore one into a nonproduction database and record evidence.
 - [ ] Run a dedicated secret scan over repository history and deployment artifacts; rotate any credential ever committed or exposed.
 - [ ] Complete synthetic-data end-to-end checks on desktop and mobile, including sign-in, authenticator recovery, PDF import, household isolation, and rollback.
