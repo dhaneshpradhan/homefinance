@@ -44,3 +44,7 @@ npm run dev
 ```
 
 Open the local address printed by Vite. The import preview parses supported text-based PDFs in the browser and does not upload the original statement. It recognizes Chase-style multi-line “Date of Transaction” and merchant/amount headers, including two-digit statement years; review any flagged rows and correct them before importing. Category suggestions compare descriptions against previously categorized transactions in the same household; the choices remain editable and no external AI service is involved. When a category is assigned, you can review and individually or batch approve strong matches among existing uncategorized transactions. After review, selected transaction rows and chosen categories are saved to the household database. Apply migrations 0001 through 0008 and run `npm run db:check` before importing, reviewing, budgeting, or classifying transactions. The health endpoint does not query financial data.
+
+## Tests and coverage
+
+Use synthetic test data only. From `frontend/`, run `npm test` or `npm run test:coverage`. From `backend/`, run `npm test` or `npm run test:coverage`. Coverage reports intentionally include untested production source files. Coverage is being expanded incrementally and has not reached the 85% project goal yet; current frontend tests cover PDF statement parsing and sign-in/MFA UI behavior, and backend tests cover analytics calculations and email delivery behavior.

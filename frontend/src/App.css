@@ -650,6 +650,16 @@ h1 {
 .trend-legend { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin: 0.3rem 0 0; padding: 0; list-style: none; }
 .trend-legend li { display: inline-flex; align-items: center; gap: 0.4rem; color: #40534a; font-size: 0.8rem; }
 .trend-legend-swatch { width: 0.7rem; height: 0.7rem; flex: 0 0 auto; border-radius: 50%; }
+.trend-data-details { margin-top: 0.8rem; color: #294638; font-size: 0.85rem; }
+.trend-data-details summary { width: fit-content; color: #1e6d4d; font-weight: 650; cursor: pointer; }
+.trend-table-scroll { max-width: 100%; margin-top: 0.7rem; overflow: auto; border: 1px solid #e0e8e3; border-radius: 8px; }
+.trend-data-table { border-collapse: collapse; font-size: 0.8rem; white-space: nowrap; }
+.trend-data-table th, .trend-data-table td { padding: 0.55rem 0.7rem; border-bottom: 1px solid #e4ebe6; text-align: right; }
+.trend-data-table thead th { position: sticky; top: 0; background: #f3f7f4; color: #40534a; font-weight: 700; }
+.trend-data-table th:first-child { position: sticky; left: 0; z-index: 1; background: #f8fbf9; text-align: left; }
+.trend-data-table thead th:first-child { z-index: 2; background: #f3f7f4; }
+.trend-data-table tbody th { color: #234336; }
+.trend-data-table tbody tr:last-child th, .trend-data-table tbody tr:last-child td { border-bottom: 0; }
 .chart-empty { margin: 1rem 0 0; color: #627269; font-size: 0.9rem; line-height: 1.5; }
 .chart-footnote { margin: 0.5rem 0 0; color: #718077; font-size: 0.75rem; line-height: 1.45; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

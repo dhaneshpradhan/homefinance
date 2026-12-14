@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx --watch src/index.ts",
     "build": "tsc",
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:coverage": "c8 --all --include='src/**/*.ts' --reporter=text --reporter=html npm test",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "db:check": "node --env-file=.env --import tsx src/db-check.ts"
   },
@@ -19,6 +21,7 @@
     "@types/cookie": "^0.6.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
+    "c8": "^12.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

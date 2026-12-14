@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { StatementPreview } from './imports/pdf'
 import './App.css'
+import CategoryTrendPanel from './components/CategoryTrendPanel'
+import { getCurrentUser, importRowKey, inputAmount, invitationRoute, isIsoDate, monthLabel, parseInputAmount, responseError, safeNextRoute, sha256Hex } from './app-utils'
 
 type ApiStatus = 'checking' | 'connected' | 'unavailable'
 
@@ -74,29 +76,6 @@ function ApiIndicator({ status }: { status: ApiStatus }) {
       {label}
     </span>
   )
-}
-
-type AuthErrorResponse = { message?: string; error?: string | { message?: string } }
-
-async function responseError(response: Response, fallback: string): Promise<string> {
-  const data = await response.json().catch(() => null) as AuthErrorResponse | null
-  return data?.message ?? (typeof data?.error === 'string' ? data.error : data?.error?.message) ?? fallback
-}
-
-async function getCurrentUser(): Promise<{ twoFactorEnabled?: boolean; email?: string; name?: string } | null> {
-  const response = await fetch('/api/auth/get-session', { credentials: 'include' })
-  if (!response.ok) return null
-  const data = await response.json().catch(() => null) as { user?: { twoFactorEnabled?: boolean; email?: string; name?: string } } | null
-  return data?.user ?? null
-}
-
-function invitationRoute(token: string): string | null {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null
-  return '/accept-invitation'
-}
-
-function safeNextRoute(value: string | null): string {
-  return value === '/onboarding/household' || value === '/accept-invitation' ? value : '/overview'
 }
 
 function AppLayout() {
@@ -229,38 +208,6 @@ type ImportCategorySuggestion = { categoryId: string; categoryName: string; scor
 type ImportDraftRow = StatementPreview['rows'][number] & { include: boolean; amountText: string; categoryId: string | null; categorySuggestion: ImportCategorySuggestion | null }
 type SavedImport = { id: string; accountId: string; statementEndDate: string; currency: string; importedTransactionCount: number; createdAt: string; possibleDuplicateCount?: number; alreadyImported?: boolean }
 type ImportHistoryItem = SavedImport & { accountId: string; accountLabel: string }
-
-function inputAmount(amountMinor: number | null): string {
-  if (amountMinor === null) return ''
-  const absolute = Math.abs(amountMinor)
-  return `${amountMinor < 0 ? '-' : ''}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`
-}
-
-function parseInputAmount(value: string): number | null {
-  const normalized = value.trim().replace(/,/g, '')
-  const match = /^(-?)(\d+)(?:\.(\d{0,2}))?$/.exec(normalized)
-  if (!match) return null
-  const minor = BigInt(match[2]) * 100n + BigInt((match[3] ?? '').padEnd(2, '0') || '0')
-  const signed = match[1] ? -minor : minor
-  const number = Number(signed)
-  return Number.isSafeInteger(number) ? number : null
-}
-
-function importRowKey(row: Pick<StatementPreview['rows'][number], 'page' | 'rowNumber'>): string {
-  return `p${row.page}-r${row.rowNumber}`
-}
-
-function isIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const [year, month, day] = value.split('-').map(Number)
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-}
-
-async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-}
 
 function ImportsPage({ apiStatus }: { apiStatus: ApiStatus }) {
   const [household, setHousehold] = useState<HouseholdInfo | null>(null)
@@ -719,114 +666,14 @@ type MonthlyBudgetSnapshot = {
   totals: { budgetMinor: number | null; actualMinor: number; remainingMinor: number | null; reviewNeededCount: number; uncategorizedCount: number }
   categories: MonthlyBudgetCategory[]
 }
-type CategoryTrend = {
-  fromMonth: string | null
-  toMonth: string | null
-  currency: string
-  months: string[]
-  totals: { month: string; amountMinor: number }[]
-  categories: { id: string; name: string; amounts: { month: string; amountMinor: number }[] }[]
-}
-
-function monthLabel(month: string, style: 'short' | 'long' = 'short'): string {
-  const [year, monthNumber] = month.split('-').map(Number)
-  return new Intl.DateTimeFormat(undefined, { month: style, ...(style === 'short' ? {} : { year: 'numeric' }), timeZone: 'UTC' })
-    .format(new Date(Date.UTC(year, monthNumber - 1, 1)))
-}
-
-function CategoryTrendPanel({ householdId }: { householdId: string }) {
-  const allCategoriesOption = '__all_categories__'
-  const lineColors = ['#27805b', '#4267b2', '#b85a43', '#8056a8', '#bf861c', '#247d8a', '#a04471', '#687d3e']
-  const [trend, setTrend] = useState<CategoryTrend | null>(null)
-  const [selectedCategoryId, setSelectedCategoryId] = useState('')
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    async function load() {
-      try {
-        const response = await fetch(`/api/households/${householdId}/analytics/category-trends`, { credentials: 'include' })
-        if (!response.ok) throw new Error(await responseError(response, 'Spending trends could not be loaded.'))
-        const data = await response.json() as CategoryTrend
-        if (active) {
-          setTrend(data)
-          setSelectedCategoryId((selected) => data.categories.some((category) => category.id === selected)
-            ? selected
-            : data.categories.find((category) => category.amounts.some((amount) => amount.amountMinor !== 0))?.id
-              ?? data.categories[0]?.id ?? '')
-          setError('')
-        }
-      } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Spending trends could not be loaded.')
-      }
-    }
-    void load()
-    return () => { active = false }
-  }, [householdId])
-
-  const allCategories = selectedCategoryId === allCategoriesOption
-  const category = trend?.categories.find((item) => item.id === selectedCategoryId)
-  const displayedCategories = allCategories
-    ? trend?.categories.filter((item) => item.amounts.some((amount) => amount.amountMinor !== 0)) ?? []
-    : category ? [category] : []
-  const values = displayedCategories.flatMap((item) => item.amounts.map((amount) => amount.amountMinor))
-  const max = Math.max(100, ...values)
-  const min = Math.min(0, ...values)
-  const width = Math.max(640, (trend?.months.length ?? 0) * 104 + 92)
-  const pointsByCategory = displayedCategories.map((item, categoryIndex) => ({
-    category: item,
-    color: lineColors[categoryIndex % lineColors.length],
-    points: item.amounts.map((itemAmount, index) => ({
-      x: trend && trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326,
-      y: 224 - ((itemAmount.amountMinor - min) / (max - min)) * 178,
-      amount: itemAmount.amountMinor,
-      month: itemAmount.month,
-    })),
-  }))
-  const money = (amountMinor: number) => new Intl.NumberFormat(undefined, {
-    style: 'currency', currency: trend?.currency ?? 'USD', maximumFractionDigits: 0,
-  }).format(amountMinor / 100)
-
-  return (
-    <section className="insight-card trend-insight-card" aria-labelledby="category-trend-title">
-      <div className="review-section-heading insight-heading">
-        <div><h2 id="category-trend-title">Category trend</h2><p>All available months · independent of the review month</p></div>
-        {trend && trend.categories.length > 0 && <label className="trend-category-picker"><span className="sr-only">Choose category trends to display</span><select value={selectedCategoryId} onChange={(event) => setSelectedCategoryId(event.target.value)}><option value={allCategoriesOption}>All categories</option>{trend.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-      </div>
-      {error ? <p className="chart-empty" role="status">{error}</p> : !trend ? <p className="chart-empty" role="status">Loading category trends…</p> : displayedCategories.length === 0 || trend.months.length === 0 ? <p className="chart-empty">Import and review categorized transactions to build category trends.</p> : <>
-        <div className="trend-chart-scroll"><svg className="trend-chart" style={{ width: `${width}px` }} viewBox={`0 0 ${width} 270`} role="img" aria-label={allCategories ? 'All household category spending trends across all available months' : `${category?.name} monthly spending trend across all available months`}>
-          {[0, 1, 2, 3].map((line) => {
-            const y = 46 + line * 58
-            const axisValue = min + ((max - min) * (3 - line)) / 3
-            return <g key={line}><line x1="50" x2={width - 20} y1={y} y2={y} className="trend-gridline" /><text x="42" y={y + 4} textAnchor="end" className="trend-axis-label">{money(Math.round(axisValue))}</text></g>
-          })}
-          {pointsByCategory.map(({ category: item, color, points }) => <g key={item.id}>
-            {points.length > 1 && <polyline className="trend-line" style={{ stroke: color }} points={points.map((point) => `${point.x},${point.y}`).join(' ')} />}
-            {points.map((point) => <circle key={point.month} className="trend-point" style={{ stroke: color }} cx={point.x} cy={point.y} r={allCategories ? 4 : 5}>
-              <title>{`${item.name} · ${monthLabel(point.month, 'long')}: ${money(point.amount)}`}</title>
-            </circle>)}
-          </g>)}
-          {trend.months.map((month, index) => {
-            const x = trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326
-            const amount = category?.amounts[index]?.amountMinor ?? 0
-            return <g key={month}><text className="trend-value-label" x={x} y={(pointsByCategory[0]?.points[index]?.y ?? 224) - 12} textAnchor="middle">{!allCategories ? money(amount) : ''}</text><text className="trend-axis-label" x={x} y="253" textAnchor="middle">{monthLabel(month)}</text></g>
-          })}
-        </svg></div>
-        {allCategories && <ul className="trend-legend" aria-label="Category legend">{pointsByCategory.map(({ category: item, color }) => <li key={item.id}><span className="trend-legend-swatch" style={{ backgroundColor: color }} aria-hidden="true" />{item.name}</li>)}</ul>}
-        <p className="chart-footnote">Reviewed expenses only. Transfers are excluded; linked refunds reduce the category in the month the refund posts.</p>
-      </>}
-    </section>
-  )
-}
-
 function MonthlyBudgetPage({ mode }: { mode: 'overview' | 'budget' }) {
   const [searchParams] = useSearchParams()
-  const initialMonth = searchParams.get('month')
-  const defaultMonth = (() => {
+  const [month, setMonth] = useState(() => {
+    const initialMonth = searchParams.get('month')
+    if (initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth)) return initialMonth
     const now = new Date()
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  })()
-  const [month, setMonth] = useState(initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : defaultMonth)
+  })
   const [household, setHousehold] = useState<HouseholdInfo | null>(null)
   const [householdMissing, setHouseholdMissing] = useState(false)
   const [snapshot, setSnapshot] = useState<MonthlyBudgetSnapshot | null>(null)

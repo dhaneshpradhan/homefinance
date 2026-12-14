@@ -273,9 +273,11 @@ Tasks:
 - [x] Provide household-authorized summary data for the selected month and all available statement months, using the existing financial rules.
 - [x] Show reviewed net spending by expense category for the selected month, with budget context where a target exists.
 - [x] Show per-category net spending trends across all available months and an all-categories comparison option; exclude transfers, apply linked refunds in the month they post, and exclude currencies that cannot be converted to the household reporting currency.
-- [ ] Keep chart values and labels accessible without relying on color alone; provide a table or text alternative for screen readers and small screens.
+- [x] Keep chart values and labels accessible without relying on color alone; provide a table or text alternative for screen readers and small screens.
 - [x] Add empty and partial-data states for months without transactions, budgets, or enough history for a trend.
 - [ ] **Verification:** Compare chart values with monthly API totals and transaction-ledger fixtures; check refunds, transfers, currencies, empty months, keyboard access, and narrow screens.
+
+**Verification progress:** Three backend unit tests pass for reviewed status, transfer and currency exclusion, allocations, refunds, month gaps, and safe amount bounds. Frontend/backend TypeScript checks, the frontend production build, and frontend lint pass. API-to-budget/ledger reconciliation and keyboard/narrow-screen interaction checks remain open.
 
 **Acceptance criteria:** Household members see useful in-app spending patterns. Visualized totals reconcile with the budget/dashboard and follow the same transfer, refund, review-status, and currency rules.
 
