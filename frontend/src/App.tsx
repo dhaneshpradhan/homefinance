@@ -171,13 +171,16 @@ function AppLayout() {
           type="button"
           aria-expanded={mobileMenuOpen}
           aria-controls="main-navigation"
+          aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
           onClick={() => setMobileMenuOpen((open) => !open)}
         >
-          <span>{mobileMenuOpen ? 'Close menu' : 'Menu'}</span>
+          <span>Menu</span>
           <span className="mobile-nav-current" aria-hidden="true">
             {location.pathname === '/onboarding/household' ? 'Set up household' : sections.find((section) => section.path === location.pathname)?.label ?? 'Navigation'}
           </span>
-          <span className="mobile-nav-chevron" aria-hidden="true">{mobileMenuOpen ? '−' : '+'}</span>
+          <svg className={`mobile-nav-icon${mobileMenuOpen ? ' mobile-nav-icon--open' : ''}`} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d={mobileMenuOpen ? 'M5 5l14 14M19 5L5 19' : 'M3 6h18M3 12h18M3 18h18'} />
+          </svg>
         </button>
         <nav id="main-navigation" className={`side-nav${mobileMenuOpen ? ' side-nav--open' : ''}`} aria-label="Main navigation">
           <p className="nav-heading">Household</p>

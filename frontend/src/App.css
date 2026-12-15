@@ -502,14 +502,16 @@ h1 {
   .mobile-account-menu .session-status { overflow-wrap: anywhere; }
   .topbar .api-status { padding: 0.55rem; font-size: 0; }
   .topbar .status-dot { width: 0.7rem; height: 0.7rem; }
-  .app-layout { grid-template-columns: 1fr; gap: 1.25rem; padding: 1rem 0 2rem; }
+  .app-layout { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding: 1rem 0 2rem; }
   .mobile-nav-toggle {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     width: 100%;
-    min-height: 46px;
+    min-width: 0;
+    max-width: 100%;
+    height: 48px;
     padding: 0.65rem 0.85rem;
     border: 1px solid #d5e1d9;
     border-radius: 0.7rem;
@@ -520,8 +522,9 @@ h1 {
     text-align: left;
     cursor: pointer;
   }
-  .mobile-nav-current { flex: 1; color: #587265; font-size: 0.88rem; font-weight: 550; }
-  .mobile-nav-chevron { color: #1e6d4d; font-size: 1.2rem; }
+  .mobile-nav-toggle > span:first-child { flex: 0 0 3rem; }
+  .mobile-nav-current { flex: 1 1 auto; min-width: 0; overflow: hidden; color: #587265; font-size: 0.88rem; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-nav-icon { width: 1.25rem; height: 1.25rem; flex: 0 0 1.25rem; fill: none; stroke: #1e6d4d; stroke-linecap: round; stroke-width: 2; }
   .side-nav { display: none; flex-direction: column; align-items: stretch; gap: 0.2rem; max-width: 100%; padding: 0.45rem; border: 1px solid #e0e8e3; border-radius: 0.8rem; background: #fff; }
   .side-nav--open { display: flex; }
   .nav-heading { display: block; margin: 0.2rem 0 0.25rem; }
