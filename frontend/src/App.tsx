@@ -87,6 +87,7 @@ function AppLayout() {
   const [signingOut, setSigningOut] = useState(false)
   const [signOutMessage, setSignOutMessage] = useState('')
   const [householdSetupAvailable, setHouseholdSetupAvailable] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -154,17 +155,32 @@ function AppLayout() {
       {signOutMessage && <p className="form-message topbar-message" role="alert">{signOutMessage}</p>}
 
       <div className="app-layout">
-        <nav className="side-nav" aria-label="Main navigation">
+        <button
+          className="mobile-nav-toggle"
+          type="button"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="main-navigation"
+          onClick={() => setMobileMenuOpen((open) => !open)}
+        >
+          <span>{mobileMenuOpen ? 'Close menu' : 'Menu'}</span>
+          <span className="mobile-nav-current" aria-hidden="true">
+            {location.pathname === '/onboarding/household' ? 'Set up household' : sections.find((section) => section.path === location.pathname)?.label ?? 'Navigation'}
+          </span>
+          <span className="mobile-nav-chevron" aria-hidden="true">{mobileMenuOpen ? '−' : '+'}</span>
+        </button>
+        <nav id="main-navigation" className={`side-nav${mobileMenuOpen ? ' side-nav--open' : ''}`} aria-label="Main navigation">
           <p className="nav-heading">Household</p>
           {householdSetupAvailable && <NavLink
             className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}
             to="/onboarding/household"
+            onClick={() => setMobileMenuOpen(false)}
           >Set up household</NavLink>}
           {sections.map((section) => (
             <NavLink
               key={section.path}
               className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}
               to={section.path}
+              onClick={() => setMobileMenuOpen(false)}
             >
               {section.label}
             </NavLink>

@@ -98,6 +98,8 @@
 .nav-link:hover { background: #edf3ef; }
 .nav-link--active { background: #e6f1e9; color: #175a3d; font-weight: 700; }
 
+.mobile-nav-toggle { display: none; }
+
 .main-content {
   min-width: 0;
   max-width: 100%;
@@ -449,8 +451,6 @@ h1 {
   .page-card { padding: 1rem; border-radius: 0.9rem; }
   .page-description { margin: 0.75rem 0 1.25rem; }
   .feature-placeholder { padding: 0.9rem; }
-  .side-nav { max-width: 100%; }
-  .nav-link { white-space: nowrap; }
   .household-list li { min-width: 0; }
 }
 
@@ -466,9 +466,29 @@ h1 {
   .topbar .api-status { padding: 0.55rem; font-size: 0; }
   .topbar .status-dot { width: 0.7rem; height: 0.7rem; }
   .app-layout { grid-template-columns: 1fr; gap: 1.25rem; padding: 1rem 0 2rem; }
-  .side-nav { flex-direction: row; overflow-x: auto; padding: 0.25rem 0 0.5rem; }
-  .nav-heading { display: none; }
-  .nav-link { flex: 0 0 auto; padding: 0.65rem 0.75rem; font-size: 0.88rem; }
+  .mobile-nav-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 46px;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid #d5e1d9;
+    border-radius: 0.7rem;
+    background: white;
+    color: #234336;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mobile-nav-current { flex: 1; color: #587265; font-size: 0.88rem; font-weight: 550; }
+  .mobile-nav-chevron { color: #1e6d4d; font-size: 1.2rem; }
+  .side-nav { display: none; flex-direction: column; align-items: stretch; gap: 0.2rem; max-width: 100%; padding: 0.45rem; border: 1px solid #e0e8e3; border-radius: 0.8rem; background: #fff; }
+  .side-nav--open { display: flex; }
+  .nav-heading { display: block; margin: 0.2rem 0 0.25rem; }
+  .nav-link { flex: initial; padding: 0.75rem; font-size: 0.92rem; }
   .page-card { padding: 1.4rem; }
   .page-description { font-size: 1rem; }
 }
@@ -692,8 +712,8 @@ h1 {
 .category-bar-fill--refund { background: #b85a43; }
 .category-bar-row strong { min-width: 4rem; color: #234336; font-size: 0.82rem; text-align: right; }
 .trend-category-picker select { max-width: 10rem; min-height: 2.35rem; padding: 0.35rem 0.55rem; border: 1px solid #cbd8d0; border-radius: 7px; background: #fff; color: #294638; font: inherit; }
-.trend-chart-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
-.trend-chart { display: block; max-width: none; height: 270px; overflow: visible; }
+.trend-chart-scroll { width: 100%; min-width: 0; overflow: hidden; }
+.trend-chart { display: block; width: 100%; max-width: 100%; height: 270px; overflow: visible; }
 .trend-gridline { stroke: #e1e9e3; stroke-width: 1; }
 .trend-axis-label { fill: #64746b; font-size: 12px; }
 .trend-line { fill: none; stroke: #27805b; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }

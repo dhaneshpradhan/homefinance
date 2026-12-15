@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { monthLabel, responseError } from '../app-utils'
 
 type CategoryTrend = {
@@ -16,6 +16,8 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
   const [trend, setTrend] = useState<CategoryTrend | null>(null)
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
   const [error, setError] = useState('')
+  const [chartWidth, setChartWidth] = useState(360)
+  const chartContainerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -40,6 +42,16 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
     return () => { active = false }
   }, [householdId])
 
+  useEffect(() => {
+    const container = chartContainerRef.current
+    if (!container) return
+    const updateWidth = () => setChartWidth(Math.max(300, Math.floor(container.clientWidth)))
+    updateWidth()
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [trend])
+
   const allCategories = selectedCategoryId === allCategoriesOption
   const category = trend?.categories.find((item) => item.id === selectedCategoryId)
   const displayedCategories = allCategories
@@ -48,12 +60,16 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
   const values = displayedCategories.flatMap((item) => item.amounts.map((amount) => amount.amountMinor))
   const max = Math.max(100, ...values)
   const min = Math.min(0, ...values)
-  const width = Math.max(640, (trend?.months.length ?? 0) * 104 + 92)
+  const width = chartWidth
+  const monthLabelInterval = trend?.months.length
+    ? Math.max(1, Math.ceil(trend.months.length / Math.max(1, Math.floor((width - 76) / 44))))
+    : 1
+  const showValueLabels = width >= (trend?.months.length ?? 0) * 76 + 80
   const pointsByCategory = displayedCategories.map((item, categoryIndex) => ({
     category: item,
     color: lineColors[categoryIndex % lineColors.length],
     points: item.amounts.map((itemAmount, index) => ({
-      x: trend && trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326,
+      x: trend && trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : width / 2,
       y: 224 - ((itemAmount.amountMinor - min) / (max - min)) * 178,
       amount: itemAmount.amountMinor,
       month: itemAmount.month,
@@ -70,7 +86,7 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
         {trend && trend.categories.length > 0 && <label className="trend-category-picker"><span className="sr-only">Choose category trends to display</span><select value={selectedCategoryId} onChange={(event) => setSelectedCategoryId(event.target.value)}><option value={allCategoriesOption}>All categories</option>{trend.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       </div>
       {error ? <p className="chart-empty" role="status">{error}</p> : !trend ? <p className="chart-empty" role="status">Loading category trends…</p> : displayedCategories.length === 0 || trend.months.length === 0 ? <p className="chart-empty">Import and review categorized transactions to build category trends.</p> : <>
-        <div className="trend-chart-scroll"><svg className="trend-chart" style={{ width: `${width}px` }} viewBox={`0 0 ${width} 270`} role="img" aria-label={allCategories ? 'All household category spending trends across all available months' : `${category?.name} monthly spending trend across all available months`}>
+        <div className="trend-chart-scroll" ref={chartContainerRef}><svg className="trend-chart" viewBox={`0 0 ${width} 270`} role="img" aria-label={allCategories ? 'All household category spending trends across all available months' : `${category?.name} monthly spending trend across all available months`}>
           {[0, 1, 2, 3].map((line) => {
             const y = 46 + line * 58
             const axisValue = min + ((max - min) * (3 - line)) / 3
@@ -83,9 +99,10 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
             </circle>)}
           </g>)}
           {trend.months.map((month, index) => {
-            const x = trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : 326
+            const x = trend.months.length > 1 ? 52 + index * ((width - 80) / (trend.months.length - 1)) : width / 2
             const amount = category?.amounts[index]?.amountMinor ?? 0
-            return <g key={month}><text className="trend-value-label" x={x} y={(pointsByCategory[0]?.points[index]?.y ?? 224) - 12} textAnchor="middle">{!allCategories ? money(amount) : ''}</text><text className="trend-axis-label" x={x} y="253" textAnchor="middle">{monthLabel(month)}</text></g>
+            const showMonthLabel = index % monthLabelInterval === 0 || index === trend.months.length - 1
+            return <g key={month}>{showValueLabels && !allCategories && <text className="trend-value-label" x={x} y={(pointsByCategory[0]?.points[index]?.y ?? 224) - 12} textAnchor="middle">{money(amount)}</text>}{showMonthLabel && <text className="trend-axis-label" x={x} y="253" textAnchor="middle">{monthLabel(month)}</text>}</g>
           })}
         </svg></div>
         {allCategories && <ul className="trend-legend" aria-label="Category legend">{pointsByCategory.map(({ category: item, color }) => <li key={item.id}><span className="trend-legend-swatch" style={{ backgroundColor: color }} aria-hidden="true" />{item.name}</li>)}</ul>}
