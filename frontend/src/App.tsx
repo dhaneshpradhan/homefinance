@@ -88,6 +88,7 @@ function AppLayout() {
   const [signOutMessage, setSignOutMessage] = useState('')
   const [householdSetupAvailable, setHouseholdSetupAvailable] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [mobileAccountOpen, setMobileAccountOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -142,9 +143,19 @@ function AppLayout() {
         </Link>
         <div className="topbar-actions">
           {sessionStatus === 'checking' ? <span className="session-status" role="status">Checking sign-in…</span> : sessionStatus === 'signed-in' ? <>
-            <span className="session-status">Signed in{sessionUser?.name ? ` as ${sessionUser.name}` : sessionUser?.email ? ` as ${sessionUser.email}` : ''}</span>
-            <Link className="sign-in-link" to="/security/setup">Security</Link>
-            <button className="topbar-button" type="button" onClick={() => void handleSignOut()} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+            <div className="desktop-account-actions">
+              <span className="session-status">Signed in{sessionUser?.name ? ` as ${sessionUser.name}` : sessionUser?.email ? ` as ${sessionUser.email}` : ''}</span>
+              <Link className="sign-in-link" to="/security/setup">Security</Link>
+              <button className="topbar-button" type="button" onClick={() => void handleSignOut()} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+            </div>
+            <button className="mobile-account-toggle" type="button" aria-expanded={mobileAccountOpen} aria-controls="mobile-account-menu" onClick={() => setMobileAccountOpen((open) => !open)}>
+              <span>Account</span><span aria-hidden="true">{mobileAccountOpen ? '−' : '+'}</span>
+            </button>
+            {mobileAccountOpen && <div className="mobile-account-menu" id="mobile-account-menu">
+              <span className="session-status">Signed in{sessionUser?.name ? ` as ${sessionUser.name}` : sessionUser?.email ? ` as ${sessionUser.email}` : ''}</span>
+              <Link className="sign-in-link" to="/security/setup" onClick={() => setMobileAccountOpen(false)}>Security</Link>
+              <button className="topbar-button" type="button" onClick={() => { setMobileAccountOpen(false); void handleSignOut() }} disabled={signingOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+            </div>}
           </> : <>
             <ApiIndicator status={apiStatus} />
             <Link className="sign-in-link" to="/sign-in">Sign in</Link>
