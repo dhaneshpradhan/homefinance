@@ -17,7 +17,7 @@ type Section = {
 const sections: Section[] = [
   {
     path: '/overview',
-    label: 'Overview',
+    label: 'Monthly overview',
     title: 'Monthly overview',
     description: 'A shared view of your household’s spending and budget for the month.',
   },
