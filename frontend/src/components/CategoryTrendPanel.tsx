@@ -44,7 +44,7 @@ export default function CategoryTrendPanel({ householdId }: { householdId: strin
 
   useEffect(() => {
     const container = chartContainerRef.current
-    if (!container) return
+    if (!container || typeof ResizeObserver === 'undefined') return
     const updateWidth = () => setChartWidth(Math.max(300, Math.floor(container.clientWidth)))
     updateWidth()
     const observer = new ResizeObserver(updateWidth)
