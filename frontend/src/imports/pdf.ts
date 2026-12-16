@@ -80,7 +80,7 @@ function findPeriodEndDate(text: string): string | null {
     const named = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(20\d{2})$/i.exec(value.trim())
     return named ? validIso(Number(named[3]), monthNumber(named[1]), Number(named[2])) : null
   }
-  const statementRange = /opening\s*\/\s*closing\s+date\s+((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})\s*(?:-|–|to)\s*((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})/i.exec(text)
+  const statementRange = /(?:opening\s*\/\s*closing|open\s+to\s+close)\s+date\s*:?\s*((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})\s*(?:-|–|to)\s*((?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})/i.exec(text)
   if (statementRange) {
     const start = parseFullDate(statementRange[1])
     const end = parseFullDate(statementRange[2])
@@ -157,7 +157,9 @@ function parsePageRows(lines: TextLine[], page: number, periodEndDate: string | 
 } {
   const singleLineHeaderIndex = lines.findIndex((line) => {
     const text = lineText(line).toUpperCase()
-    return /\bDATE\b/.test(text) && /DESCRIPTION|TRANSACTION/.test(text) && /\bAMOUNT\b/.test(text)
+    return /\bDATE\b/.test(text)
+      && /DESCRIPTION|TRANSACTION|PURCHASES|PAYMENTS\s+AND\s+CREDITS/.test(text)
+      && /\bAMOUNT\b/.test(text)
   })
   const splitHeaderIndex = lines.findIndex((line, index) => {
     const firstLine = lineText(line).toUpperCase()
@@ -174,7 +176,11 @@ function parsePageRows(lines: TextLine[], page: number, periodEndDate: string | 
   const dateHeader = splitHeader
     ? findColumn(lines[headerIndex], /DATE\s+OF/i)
     : findColumn(header, /^DATE$/i)
-  const descriptionHeader = findColumn(header, splitHeader ? /DESCRIPTION|MERCHANT NAME/i : /DESCRIPTION|TRANSACTION/i)
+  // Some card statements label transaction sections by type instead of using
+  // a generic DESCRIPTION or TRANSACTION column heading.
+  const descriptionHeader = findColumn(header, splitHeader
+    ? /DESCRIPTION|MERCHANT NAME/i
+    : /DESCRIPTION|TRANSACTION|PURCHASES|PAYMENTS\s+AND\s+CREDITS/i)
   const amountHeader = findColumn(header, /\$?\s*AMOUNT/i)
   const balanceHeader = findColumn(header, /^BALANCE$/i)
   const categoryHeader = findColumn(header, /^CATEGORY$/i)
